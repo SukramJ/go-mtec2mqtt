@@ -18,7 +18,9 @@
   default also under another discovery prefix; with a non-default
   `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
   never heard that birth. The add-on (fixed `homeassistant`) is
-  unaffected.
+  unaffected. If you had moved Home Assistant's birth topic to
+  `<HASS_BASE_TOPIC>/status` to match, set `HASS_BIRTH_TOPIC` to that
+  topic.
 - `<name>/maintenance/set/restart` is refused within 30 seconds of the
   daemon's start (logged as `publisher.maintenance.restart_refused`), so
   a repeated command cannot restart a supervised daemon in a loop.
