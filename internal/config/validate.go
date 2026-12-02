@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"sukramj.dev/go-hamqtt/topic"
+	"sukramj.dev/go-mqtt/protocol"
 )
 
 // ValidationError is returned by [Validate] when the loaded config
@@ -57,7 +58,8 @@ func Validate(c *Config) error {
 	// range is a legal Modbus-TCP unit id. The serial slave-id cap of
 	// 247 does not apply over TCP, where 255 (0xFF) is the spec's "unit
 	// id not significant" value (issue #68). 0 is "broadcast": allowed
-	// though writes in broadcast mode are silent.
+	// though writes in broadcast mode are silent; an absent key is
+	// DefaultModbusSlave (247), never 0.
 	if c.ModbusTimeout < 1 || c.ModbusTimeout > 600 {
 		add("MODBUS_TIMEOUT must be 1..600 seconds, got %d", c.ModbusTimeout)
 	}
@@ -87,6 +89,11 @@ func Validate(c *Config) error {
 	}
 
 	// --- HASS ---
+	if c.HASSBirthTopic != "" {
+		if err := protocol.ValidateTopicName(c.HASSBirthTopic); err != nil {
+			add("HASS_BIRTH_TOPIC %q is not a valid MQTT topic name: %v", c.HASSBirthTopic, err)
+		}
+	}
 	if c.HASSBirthGracetime < 0 || c.HASSBirthGracetime > 600 {
 		add("HASS_BIRTH_GRACETIME must be 0..600 seconds, got %d", c.HASSBirthGracetime)
 	}

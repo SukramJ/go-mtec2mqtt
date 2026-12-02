@@ -424,9 +424,10 @@ func TestMQTTBrokerURL(t *testing.T) {
 // every one of them hardcodes "homeassistant".
 //
 // HASS_BASE_TOPIC is a topic PREFIX and every consumer appends
-// "/<something>" to it. go-hamqtt's publisher.BirthTopic and
-// BundleConfigTopic trim a trailing slash; this daemon's own
-// "<base>/status" concatenation did not, so an operator who wrote
+// "/<something>" to it. go-hamqtt's BundleConfigTopic trims a trailing
+// slash; this daemon's own "<base>/status" birth subscription (since
+// go-hamqtt v0.42.0 the runtime's BirthTopic instead) did not, so an
+// operator who wrote
 // "homeassistant/" had the daemon subscribe "homeassistant//status" while
 // Home Assistant announces its birth on "homeassistant/status". An empty
 // MQTT topic level is legal and distinct, so the two never met — and the
@@ -485,6 +486,43 @@ func TestMQTTTopicDefaultsToMtecAndKeepsAnExplicitValue(t *testing.T) {
 	}
 }
 
+// TestModbusSlaveDefaultsTo247AndKeepsAnExplicitValue: an absent
+// MODBUS_SLAVE is the M-TEC unit id 247, not 0 — behind a serial gateway
+// unit 0 is the broadcast address, which nothing answers (go-modbus
+// decision 15, api-20). An explicit value, 0 included, is the operator's.
+func TestModbusSlaveDefaultsTo247AndKeepsAnExplicitValue(t *testing.T) {
+	noSlave := strings.Replace(minimumYAML, "MODBUS_SLAVE: 247\n", "", 1)
+	c, err := Load(strings.NewReader(noSlave), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ModbusSlave != DefaultModbusSlave || DefaultModbusSlave != 247 {
+		t.Errorf("MODBUS_SLAVE unset: got %d, want 247", c.ModbusSlave)
+	}
+	for _, tc := range []struct {
+		yaml string
+		env  map[string]string
+		want byte
+	}{
+		{yaml: noSlave + "MODBUS_SLAVE: 0\n", want: 0},
+		{yaml: noSlave + "MODBUS_SLAVE: 252\n", want: 252},
+		{yaml: noSlave, env: map[string]string{"MTEC_MODBUS_SLAVE": "255"}, want: 255},
+		{yaml: noSlave, env: map[string]string{"MTEC_MODBUS_SLAVE": "0"}, want: 0},
+	} {
+		var env Env
+		if tc.env != nil {
+			env = fakeEnv{vars: tc.env}
+		}
+		c, err := Load(strings.NewReader(tc.yaml), env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.ModbusSlave != tc.want {
+			t.Errorf("yaml %q env %v: MODBUS_SLAVE = %d, want %d", tc.yaml, tc.env, c.ModbusSlave, tc.want)
+		}
+	}
+}
+
 func TestMQTTTopicRefusesWhatCannotBePublished(t *testing.T) {
 	noTopic := strings.Replace(minimumYAML, "MQTT_TOPIC: MTEC\n", "", 1)
 	for _, bad := range []string{"mtec/#", "a+b", "$SYS", "home//mtec"} {
@@ -535,5 +573,38 @@ func TestMaintenanceDefaultsAndExplicitValues(t *testing.T) {
 	}
 	if _, err := Load(strings.NewReader(minimumYAML+"MQTT_STATS_INTERVAL: -1\n"), nil); err == nil {
 		t.Error("negative MQTT_STATS_INTERVAL accepted")
+	}
+}
+
+// HASS_BIRTH_TOPIC is optional: unset it is empty (go-hamqtt's default,
+// homeassistant/status, applies), set it is the trimmed value, and a
+// value that is not an MQTT topic name is refused naming the key.
+func TestHASSBirthTopic(t *testing.T) {
+	c, err := Load(strings.NewReader(minimumYAML), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HASSBirthTopic != "" {
+		t.Errorf("unset: HASS_BIRTH_TOPIC = %q, want empty", c.HASSBirthTopic)
+	}
+	c, err = Load(strings.NewReader(minimumYAML+"HASS_BIRTH_TOPIC: \" ha/birth \"\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HASSBirthTopic != "ha/birth" {
+		t.Errorf("set: HASS_BIRTH_TOPIC = %q, want ha/birth", c.HASSBirthTopic)
+	}
+	c, err = Load(strings.NewReader(minimumYAML), fakeEnv{vars: map[string]string{"MTEC_HASS_BIRTH_TOPIC": "ha/birth"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HASSBirthTopic != "ha/birth" {
+		t.Errorf("env: HASS_BIRTH_TOPIC = %q, want ha/birth", c.HASSBirthTopic)
+	}
+	for _, bad := range []string{"ha/#", "ha/+/status", "ha/\x00"} {
+		_, err := Load(strings.NewReader(minimumYAML), fakeEnv{vars: map[string]string{"MTEC_HASS_BIRTH_TOPIC": bad}})
+		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
+			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
+		}
 	}
 }

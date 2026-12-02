@@ -201,3 +201,45 @@ func TestInstanceInfoCarriesTheProjectFields(t *testing.T) {
 		t.Errorf("instanceInfo = %v", got)
 	}
 }
+
+// connectedClient is a real go-mqtt client's PublishSize with a CONNACK
+// that advertised a Maximum Packet Size.
+type connectedClient struct {
+	*mqtt.TCPClient
+	max uint32
+}
+
+func (c connectedClient) ConnectResult() (mqtt.ConnectResult, bool) {
+	return mqtt.ConnectResult{MaximumPacketSize: c.max}, true
+}
+
+// TestPacketHooksAreTheClientsOwn pins the device-document preflight's
+// wiring: both hooks come from one client, the size is go-mqtt's own
+// PublishSize (not an estimate), and an unconnected client reports no
+// limit, which skips the preflight.
+func TestPacketHooksAreTheClientsOwn(t *testing.T) {
+	t.Parallel()
+
+	client := mqtt.NewTCPClient(mqtt.TCPConfig{BrokerURL: "tcp://127.0.0.1:1883"})
+	maxPacket, publishSize := packetHooks(client)
+	if maxPacket == nil || publishSize == nil {
+		t.Fatal("packetHooks returned a nil hook; the coordinator would skip the preflight")
+	}
+	if limit, known := maxPacket(); known {
+		t.Errorf("an unconnected client reported a limit of %d", limit)
+	}
+	const topic = "homeassistant/device/mtec_x/config"
+	payload := []byte(`{"components":{}}`)
+	want, err := client.PublishSize(topic, payload, mqtt.QoS0)
+	if err != nil {
+		t.Fatalf("PublishSize: %v", err)
+	}
+	if got, err := publishSize(topic, payload, mqtt.QoS0); err != nil || got != want {
+		t.Errorf("publishSize = %d, %v; want the client's own %d", got, err, want)
+	}
+
+	maxPacket, _ = packetHooks(connectedClient{TCPClient: client, max: 65535})
+	if limit, known := maxPacket(); !known || limit != 65535 {
+		t.Errorf("maxPacket = %d, %v; want the CONNACK's 65535", limit, known)
+	}
+}

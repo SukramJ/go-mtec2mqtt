@@ -517,8 +517,52 @@ func buildDepsWith(t *testing.T, hassEnable bool, catalogYAML string, virtual []
 	return New(deps), reader, mqttStub, modbusStub
 }
 
+// runDeadline bounds [runUntil]: generous, because it is only reached
+// when the awaited publish never comes, and a loaded CI runner with the
+// race detector can take well over a second to boot the coordinator.
+const runDeadline = 10 * time.Second
+
+// runUntil starts the coordinator in a goroutine, waits until done
+// reports true or runDeadline passes, then cancels and waits for it to
+// finish. For a test that asserts something must appear: a fixed window
+// (runFor) is a race against the boot on a loaded machine. The caller's
+// assertions run afterwards, unchanged, so a deadline that passes fails
+// them with their own message.
+func runUntil(t *testing.T, c *Coordinator, done func() bool) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	exited := make(chan error, 1)
+	go func() { exited <- c.Run(ctx) }()
+	deadline := time.Now().Add(runDeadline)
+	for !done() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-exited:
+		if err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatalf("Run returned: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not exit after cancel")
+	}
+}
+
+// published reports whether any publish so far satisfies match.
+func published(stub *stubMQTT, match func(publishCall) bool) func() bool {
+	return func() bool {
+		for _, p := range stub.snapshotPublishes() {
+			if match(p) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 // runFor starts the coordinator in a goroutine, lets it tick for d,
-// then cancels and waits for it to finish.
+// then cancels and waits for it to finish. Only for a test that asserts
+// something stays absent; one that waits for a publish uses runUntil.
 func runFor(t *testing.T, c *Coordinator, d time.Duration) {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -540,7 +584,9 @@ func runFor(t *testing.T, c *Coordinator, d time.Duration) {
 
 func TestRunInitialisesFromStaticAndPublishesBase(t *testing.T) {
 	c, reader, mqttStub, modbusStub := buildDeps(t, false)
-	runFor(t, c, 200*time.Millisecond)
+	runUntil(t, c, published(mqttStub, func(p publishCall) bool {
+		return startsWith(p.topic, "MTEC/status/MTEC-TEST-001/")
+	}))
 
 	if modbusStub.connectCalls.Load() < 1 {
 		t.Fatal("Modbus Connect was never called")
@@ -566,7 +612,11 @@ func TestRunInitialisesFromStaticAndPublishesBase(t *testing.T) {
 
 func TestRunPublishesPseudoConsumptionAndAPIDate(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, false)
-	runFor(t, c, 200*time.Millisecond)
+	runUntil(t, c, func() bool {
+		pubs := mqttStub.snapshotPublishes()
+		return hasStatus(pubs, "MTEC/status/MTEC-TEST-001/now_base/consumption", 3500.0) &&
+			hasStatus(pubs, "MTEC/status/MTEC-TEST-001/now_base/api_date", "2026-05-25 14:30:45")
+	})
 
 	pubs := mqttStub.snapshotPublishes()
 	// consumption is a float (3500.0): a JSON number since 2.0.0, rounded
@@ -584,7 +634,9 @@ func TestRunPublishesPseudoConsumptionAndAPIDate(t *testing.T) {
 
 func TestRunProcessesEnumThroughInitFlow(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, false)
-	runFor(t, c, 200*time.Millisecond)
+	runUntil(t, c, func() bool {
+		return hasStatus(mqttStub.snapshotPublishes(), "MTEC/status/MTEC-TEST-001/config/mode", "Eco")
+	})
 
 	// mode=1 → "Eco" via value_items, the English token
 	pubs := mqttStub.snapshotPublishes()
@@ -596,7 +648,9 @@ func TestRunProcessesEnumThroughInitFlow(t *testing.T) {
 
 func TestRunWithHASSPublishesDiscoveryRetained(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, true)
-	runFor(t, c, 500*time.Millisecond)
+	runUntil(t, c, published(mqttStub, func(p publishCall) bool {
+		return p.retain && startsWith(p.topic, "homeassistant/")
+	}))
 
 	var retained []string
 	for _, p := range mqttStub.snapshotPublishes() {

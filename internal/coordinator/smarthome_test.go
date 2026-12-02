@@ -7,7 +7,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/hass"
 	"github.com/SukramJ/go-mtec2mqtt/internal/modbus"
+	"github.com/SukramJ/go-mtec2mqtt/internal/registers"
 )
 
 // This file covers what 2.0.0 adds for mqtt-smarthome 2.0 (openccu-loom
@@ -294,7 +297,12 @@ func TestMaintenanceIsRoutedByTheCommandRouter(t *testing.T) {
 		SetLogLevel: publisher.LevelVarSetter(&level),
 		Supervised:  func() bool { return true },
 		Shutdown:    func() { restarted <- struct{}{} },
-		Logger:      slog.New(slog.DiscardHandler),
+		// The test process has just started, and go-hamqtt v0.42.0
+		// refuses a restart within InstanceConfig.RestartLatch (30 s by
+		// default) of the start (HQ-P0-cmd-20); main.go keeps that
+		// default. No latch here, so the routing is what is tested.
+		RestartLatch: -1,
+		Logger:       slog.New(slog.DiscardHandler),
 	})
 	if err := c.installInboundHandler(t.Context()); err != nil {
 		t.Fatalf("installInboundHandler: %v", err)
@@ -325,3 +333,32 @@ func TestMaintenanceIsRoutedByTheCommandRouter(t *testing.T) {
 // hassTransport adapts the stub the way the composition root adapts the
 // real client.
 func hassTransport(stub *stubMQTT) publisher.Transport { return hagomqtt.Split(stub, stub) }
+
+// TestAReadCutByShutdownIsNotAWarning: since go-modbus v0.3.0 (err-01) a
+// read cut short by the caller's context matches that context's error,
+// with the I/O error still wrapped. At shutdown that is not an inverter
+// fault and must not be logged as coordinator.read_failed; a read that
+// fails while the context is live still is.
+func TestAReadCutByShutdownIsNotAWarning(t *testing.T) {
+	c, reader, _, _ := buildDeps(t, false)
+	var logs syncBuffer
+	c.deps.Logger = slog.New(slog.NewTextHandler(&logs, nil))
+	c.topicBase.Store(topicParts{root: "MTEC", serial: testSerial})
+
+	cut := fmt.Errorf("cluster start=10100 count=4: %w: %w", context.Canceled, os.ErrDeadlineExceeded)
+	reader.mu.Lock()
+	reader.failReads[registers.GroupBase] = cut
+	reader.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	c.publishGroupOnce(ctx, c.deps.Logger, registers.GroupBase)
+	if out := logs.String(); strings.Contains(out, "coordinator.read_failed") {
+		t.Errorf("a read cut by shutdown was logged as a failure:\n%s", out)
+	}
+
+	c.publishGroupOnce(t.Context(), c.deps.Logger, registers.GroupBase)
+	if out := logs.String(); !strings.Contains(out, "level=WARN msg=coordinator.read_failed") {
+		t.Errorf("a failed read with a live context was not logged at warn:\n%s", out)
+	}
+}

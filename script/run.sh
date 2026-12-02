@@ -88,6 +88,12 @@ export MTEC_SUPERVISED=0
 MTEC_HASS_ENABLE="$(bashio::config 'hass_enable')"
 MTEC_HASS_UNIQUE_ID_INCLUDE_SERIAL="$(bashio::config 'hass_unique_id_include_serial')"
 export MTEC_HASS_ENABLE MTEC_HASS_UNIQUE_ID_INCLUDE_SERIAL
+# Optional birth topic — only when set, so an empty field keeps Home
+# Assistant's default (homeassistant/status).
+if bashio::config.has_value 'hass_birth_topic'; then
+  MTEC_HASS_BIRTH_TOPIC="$(bashio::config 'hass_birth_topic')"
+  export MTEC_HASS_BIRTH_TOPIC
+fi
 
 # Optional device name — only export when set so an empty field keeps the
 # generic device identity instead of overriding it with a blank name.

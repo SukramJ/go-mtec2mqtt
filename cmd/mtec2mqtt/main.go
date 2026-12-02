@@ -235,7 +235,6 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		TLSConfig: tlsConfig,
 		Logger:    logger,
 	})
-	mqttLifecycle := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), mqttClient)
 	// Circuit breaker between the coordinator and the broker: during a
 	// degraded-broker phase (TCP link up, acks missing) publishes fail
 	// fast with mqtt.ErrCircuitOpen instead of each stalling on the ack
@@ -250,6 +249,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 				slog.String("to", to.String()))
 		},
 	})
+	mqttLifecycle := newMQTTLifecycle(mqttClient, breaker)
 	// The runtime publishes through the breaker and subscribes around it,
 	// for the same reason the coordinator's client is split: breaking the
 	// subscribe path would only delay resubscription after a reconnect
@@ -324,6 +324,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	}
 
 	// --- coordinator ---
+	maxPacket, publishSize := packetHooks(mqttClient)
 	c := coordinator.New(coordinator.Deps{
 		Cfg:     cfg,
 		Catalog: catalog,
@@ -342,18 +343,12 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		NewHARuntime: newHARuntime,
 		StatePlane:   statePlane,
 		Instance:     instance,
-		// The broker's advertised Maximum Packet Size, renegotiated on every
-		// CONNACK, so the device document's size is checked before the
-		// retraction that cannot be undone rather than by the publish that
-		// follows it. Absent on an MQTT 3.1.1 link and on a broker that sets
-		// no limit, and absent is not small: the preflight is then skipped.
-		BrokerMaxPacketSize: func() (uint32, bool) {
-			res, ok := mqttClient.ConnectResult()
-			if !ok {
-				return 0, false
-			}
-			return res.MaximumPacketSize, true
-		},
+		// The broker's advertised Maximum Packet Size and the client's own
+		// PUBLISH size, wired together by packetHooks: the device document's
+		// size is checked before the retraction that cannot be undone rather
+		// than by the publish that follows it.
+		BrokerMaxPacketSize: maxPacket,
+		PublishSize:         publishSize,
 	})
 
 	// Registered before Start so the first connect announces too. The
@@ -408,6 +403,36 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 // whether Home Assistant discovery is on. Static — `info` is published on
 // every connect, before the STATIC read that learns the serial, so the
 // serial is not one of them.
+// packetClient is what [packetHooks] reads off the MQTT client.
+type packetClient interface {
+	ConnectResult() (mqtt.ConnectResult, bool)
+	PublishSize(topic string, payload []byte, qos mqtt.QoS, opts ...mqtt.PublishOption) (int, error)
+}
+
+// packetHooks builds the coordinator's two device-document preflight hooks
+// from one client, so they cannot be wired apart: the coordinator skips the
+// preflight when either is nil. The broker's Maximum Packet Size is
+// renegotiated on every CONNACK; it is absent on an MQTT 3.1.1 link and on a
+// broker that sets no limit, and absent is not small, so the preflight is
+// then skipped. The size is go-mqtt's own count of the PUBLISH packet
+// (TCPClient.PublishSize, v1.9.0).
+func packetHooks(client packetClient) (
+	maxPacket func() (uint32, bool),
+	publishSize func(topic string, payload []byte, qos mqtt.QoS) (int, error),
+) {
+	maxPacket = func() (uint32, bool) {
+		res, ok := client.ConnectResult()
+		if !ok {
+			return 0, false
+		}
+		return res.MaximumPacketSize, true
+	}
+	publishSize = func(topic string, payload []byte, qos mqtt.QoS) (int, error) {
+		return client.PublishSize(topic, payload, qos)
+	}
+	return maxPacket, publishSize
+}
+
 func instanceInfo(cfg *config.Config) map[string]any {
 	return map[string]any{
 		"modbus":       net.JoinHostPort(cfg.ModbusIP, strconv.Itoa(cfg.ModbusPort)),
@@ -634,4 +659,16 @@ func (d *deferredTransport) Unsubscribe(ctx context.Context, filter string) erro
 		return err
 	}
 	return tr.Unsubscribe(ctx, filter)
+}
+
+// newMQTTLifecycle builds the client's reconnect lifecycle with the
+// breaker's Reset as its first OnConnect callback, ahead of every
+// announcement registered after it. A connection drop fails each QoS 1
+// publish in flight with ErrConnectionLost, and each counts, so one drop
+// can leave the circuit open although the link is back; go-mqtt v1.9.0
+// recommends Breaker.Reset from Lifecycle.OnConnect for exactly this.
+func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecycle {
+	lc := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), client)
+	lc.OnConnect(func(context.Context) { breaker.Reset() })
+	return lc
 }

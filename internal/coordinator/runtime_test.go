@@ -534,15 +534,22 @@ func TestPublishOnlineReopensTheDiscoveryGate(t *testing.T) {
 // birth that never arrived.
 //
 // Closed twice over: the value is normalised at the config boundary, and
-// the topic is the library's function rather than a second spelling.
+// the topic is the library's rather than a second spelling.
+//
+// Since go-hamqtt v0.42.0 (decision 72, api-145) the library's answer is
+// [publisher.Runtime.BirthTopic], and it is `homeassistant/status`
+// whatever the prefix: Home Assistant derives its default birth topic
+// from the constant default prefix, not from the configured discovery
+// prefix, so `<base>/status` under a non-default base never heard the
+// default birth.
 func TestTheBirthSubscriptionIsHomeAssistantsOwnBirthTopic(t *testing.T) {
 	for _, base := range []string{"homeassistant", "homeassistant/", "ha/disc/", "ha/disc"} {
 		cfg := buildConfig(t, true)
 		// The RAW value, deliberately: config.NormalizeHASSBaseTopic already
 		// trims it at the loader, and a test that fed the trimmed value in
 		// would pin only that lock. This one pins the second — that the
-		// coordinator reads the library's function rather than spelling the
-		// topic itself — so removing either is a failing test.
+		// coordinator reads the runtime's birth topic rather than spelling
+		// the topic itself — so removing either is a failing test.
 		cfg.HASSBaseTopic = base
 
 		mqttStub := newStubMQTT()
@@ -557,20 +564,53 @@ func TestTheBirthSubscriptionIsHomeAssistantsOwnBirthTopic(t *testing.T) {
 		wirePlanes(t, &deps, mqttStub)
 		c := New(deps)
 
-		// What Home Assistant publishes: the prefix, one slash, "status".
-		want := strings.TrimRight(base, "/") + "/status"
+		// What Home Assistant publishes by default, whatever the prefix.
+		const want = "homeassistant/status"
 		if c.hassStatusTopic != want {
 			t.Errorf("HASS_BASE_TOPIC %q: subscribes %q, Home Assistant publishes %q — "+
 				"the birth never arrives and the entities stay gone after every HA restart",
 				base, c.hassStatusTopic, want)
 		}
-		if c.hassStatusTopic != publisher.BirthTopic(base) {
-			t.Errorf("HASS_BASE_TOPIC %q: %q is a second spelling of publisher.BirthTopic(%q) = %q",
-				base, c.hassStatusTopic, base, publisher.BirthTopic(base))
+		if got := c.ha().BirthTopic(); c.hassStatusTopic != got {
+			t.Errorf("HASS_BASE_TOPIC %q: %q is a second spelling of Runtime.BirthTopic() = %q",
+				base, c.hassStatusTopic, got)
 		}
 		// And the loader trims it too, so neither lock is load-bearing alone.
 		if got := config.NormalizeHASSBaseTopic(base); got != strings.TrimRight(base, "/") {
 			t.Errorf("config.NormalizeHASSBaseTopic(%q) = %q", base, got)
 		}
+	}
+}
+
+// TestTheBirthSubscriptionFollowsHASSBirthTopic: with HASS_BIRTH_TOPIC set
+// the runtime's BirthTopic is the configured topic, and the subscription
+// the inbound handler opens is that topic — the option flows through the
+// runtime, not a second spelling.
+func TestTheBirthSubscriptionFollowsHASSBirthTopic(t *testing.T) {
+	const birth = "ha/disc/status"
+	cfg := buildConfig(t, true)
+	cfg.HASSBaseTopic = "ha/disc"
+	cfg.HASSBirthTopic = birth
+
+	mqttStub := newStubMQTT()
+	deps := Deps{
+		Cfg:     cfg,
+		Catalog: &registers.Map{},
+		Modbus:  &stubModbus{},
+		Reader:  newStubReader(),
+		MQTT:    mqttStub,
+		Logger:  slog.New(slog.DiscardHandler),
+	}
+	wirePlanes(t, &deps, mqttStub)
+	c := New(deps)
+	if got := c.ha().BirthTopic(); got != birth {
+		t.Fatalf("Runtime.BirthTopic() = %q, want the configured %q", got, birth)
+	}
+	if err := c.installInboundHandler(t.Context()); err != nil {
+		t.Fatalf("installInboundHandler: %v", err)
+	}
+	t.Cleanup(func() { c.stopCommands(context.Background()) })
+	if got := mqttStub.countSubscribes(birth); got != 1 {
+		t.Errorf("subscribed %s %d times, want 1 (subscriptions: %v)", birth, got, mqttStub.subscribes)
 	}
 }

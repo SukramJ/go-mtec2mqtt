@@ -198,6 +198,41 @@ func TestReadGroupPartialResultsOnClusterFailure(t *testing.T) {
 	}
 }
 
+// TestReadGroupStopsWhenTheCallersContextEnds: a group read whose
+// context has ended reports that context's error (go-modbus v0.3.0,
+// err-01) for the cluster it was on and does not try the remaining
+// clusters, which would fail the same way.
+func TestReadGroupStopsWhenTheCallersContextEnds(t *testing.T) {
+	catalog := buildCatalog(t)
+	var requests atomic.Int32
+	srv := modbustest.NewServer(t, func(_ []byte) ([]byte, *protocol.ExceptionError) {
+		requests.Add(1)
+		return modbustest.FC03(make([]uint16, 7)), nil
+	})
+	c := newTestClient(t, srv.Port())
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReader(c, catalog)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := r.ReadGroup(ctx, registers.GroupBase)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	var joined interface{ Unwrap() []error }
+	if !errors.As(err, &joined) {
+		t.Fatalf("err = %v, want the joined cluster errors", err)
+	}
+	if n := len(joined.Unwrap()); n != 1 {
+		t.Errorf("%d cluster errors, want 1: the read went on after the context ended", n)
+	}
+	if n := requests.Load(); n != 0 {
+		t.Errorf("%d requests reached the device after the context ended", n)
+	}
+}
+
 func TestReadGroupEmpty(t *testing.T) {
 	catalog := buildCatalog(t)
 	// Use a group with no registers at all.

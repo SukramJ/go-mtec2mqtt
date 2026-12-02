@@ -142,6 +142,14 @@ type Deps struct {
 	// package deliberately does not name.
 	BrokerMaxPacketSize func() (uint32, bool)
 
+	// PublishSize reports the size in bytes of the PUBLISH packet the
+	// client would put on the wire for this topic, payload and QoS — the
+	// MQTT client's own count (go-mqtt's TCPClient.PublishSize, v1.9.0),
+	// fixed header and protocol-version properties included. Optional
+	// like BrokerMaxPacketSize: a nil hook disables the preflight in
+	// [Coordinator.publishDiscovery].
+	PublishSize func(topic string, payload []byte, qos mqtt.QoS) (int, error)
+
 	// StatePlane writes every register's retained state value. Required.
 	//
 	// Built at the composition root for the same reason as HARuntime and
@@ -193,6 +201,12 @@ const CommandQoS = publisher.QoSAtLeastOnce
 func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 	return publisher.Config{
 		Prefix: cfg.HASSBaseTopic,
+		// Empty is go-hamqtt's default, homeassistant/status: Home
+		// Assistant's default birth topic whatever the discovery prefix
+		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
+		// changed it in the MQTT integration. The coordinator's birth
+		// subscription reads it back through Runtime.BirthTopic.
+		BirthTopic: cfg.HASSBirthTopic,
 		// mqtt-smarthome 2.0: the Last Will writes 0 on `<name>/connected`,
 		// AnnounceOnline the level SetConnected last set.
 		Layout: hass.NewLayout(cfg.MQTTTopic),
@@ -267,9 +281,11 @@ type Coordinator struct {
 	// on a queue nobody reads.
 	writeWorkerUp atomic.Bool
 
-	// hassStatusTopic caches "<hass_base>/status" so the message
-	// handler can compare topic strings without rebuilding it on
-	// every inbound publish.
+	// hassStatusTopic caches the topic Home Assistant announces its
+	// birth on — the runtime's [publisher.Runtime.BirthTopic],
+	// `homeassistant/status` whatever HASS_BASE_TOPIC is (go-hamqtt
+	// v0.42.0, decision 72) — so the message handler can compare topic
+	// strings without rebuilding it on every inbound publish.
 	hassStatusTopic string
 
 	// virtualByKey indexes the synthetic switches by their MQTT key for
@@ -357,7 +373,7 @@ func New(d Deps) *Coordinator {
 		deps:            d,
 		startedAt:       d.Now(),
 		writeQueue:      make(chan writeReq, 32),
-		hassStatusTopic: publisher.BirthTopic(d.Cfg.HASSBaseTopic),
+		hassStatusTopic: runtime.BirthTopic(),
 		virtualByKey:    vbk,
 		lastActive:      make(map[string]float64),
 	}
@@ -499,7 +515,7 @@ func (c *Coordinator) Run(ctx context.Context) error {
 // Narrow filters rather than one fat '#' wildcard, so an unrelated topic
 // on the broker cannot drive the daemon:
 //
-//	<hass_base>/status       → HA online/offline birth
+//	homeassistant/status     → HA online/offline birth (Runtime.BirthTopic)
 //	<name>/set/+/+/+         → the command plane
 //	<name>/maintenance/set/# → the mqtt-smarthome maintenance commands
 //
@@ -1003,10 +1019,11 @@ func (c *Coordinator) publishDiscovery(ctx context.Context) {
 // the operator should read why rather than find the entities missing.
 //
 // A broker that advertises no limit, an MQTT 3.1.1 link, and a composition
-// root that wires no hook all answer "unknown", which skips the check. The
-// margin covers the fixed PUBLISH overhead the payload does not.
+// root that wires no hooks all answer "unknown", which skips the check. The
+// size is the MQTT client's own count of the PUBLISH packet
+// ([Deps.PublishSize]), not an estimate with a margin.
 func (c *Coordinator) bundleFitsBroker() bool {
-	if c.deps.BrokerMaxPacketSize == nil {
+	if c.deps.BrokerMaxPacketSize == nil || c.deps.PublishSize == nil {
 		return true
 	}
 	maxPacket, known := c.deps.BrokerMaxPacketSize()
@@ -1022,8 +1039,13 @@ func (c *Coordinator) bundleFitsBroker() bool {
 		c.discoverySent.Store(true)
 		return false
 	}
-	const publishOverhead = 64
-	size := uint64(len(payload)) + uint64(len(c.haBundleTopic)) + publishOverhead
+	// QoS 0 on the wire: DiscoveryQoS is go-hamqtt's at-most-once sentinel.
+	n, err := c.deps.PublishSize(c.haBundleTopic, payload, mqtt.QoS0)
+	if err != nil || n < 0 {
+		// The publish would fail the same way; let it, and log it there.
+		return true
+	}
+	size := uint64(n) //nolint:gosec // G115: n >= 0 is checked above.
 	if size <= uint64(maxPacket) {
 		return true
 	}
@@ -1082,6 +1104,9 @@ func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
 		c.updateUpstream(ctx)
 		c.deps.Logger.Warn("coordinator.modbus_reconnect")
 		if err := c.deps.Modbus.Connect(ctx); err != nil {
+			if endedByCaller(ctx, err) {
+				return nil
+			}
 			c.deps.Logger.Warn("coordinator.modbus_reconnect_failed",
 				slog.String("err", err.Error()))
 		}
@@ -1164,6 +1189,17 @@ func (c *Coordinator) dispatchWriteRetrying(ctx context.Context, req writeReq) e
 		}
 	}
 	return err
+}
+
+// endedByCaller reports whether err is ctx ending rather than a Modbus
+// fault. Since go-modbus v0.3.0 (err-01) a call cut short by the caller's
+// context matches context.Canceled or context.DeadlineExceeded, and those
+// are tested before anything else: the I/O error stays wrapped, so such an
+// error can also match os.ErrDeadlineExceeded, which alone means the
+// inverter missed MODBUS_TIMEOUT.
+func endedByCaller(ctx context.Context, err error) bool {
+	return ctx.Err() != nil &&
+		(errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
 }
 
 // isTransientWriteErr reports whether a failed write is worth another
