@@ -57,7 +57,8 @@ func Validate(c *Config) error {
 	// range is a legal Modbus-TCP unit id. The serial slave-id cap of
 	// 247 does not apply over TCP, where 255 (0xFF) is the spec's "unit
 	// id not significant" value (issue #68). 0 is "broadcast": allowed
-	// though writes in broadcast mode are silent.
+	// though writes in broadcast mode are silent; an absent key is
+	// DefaultModbusSlave (247), never 0.
 	if c.ModbusTimeout < 1 || c.ModbusTimeout > 600 {
 		add("MODBUS_TIMEOUT must be 1..600 seconds, got %d", c.ModbusTimeout)
 	}

@@ -394,7 +394,11 @@ func TestSubscribeQoS(t *testing.T) {
 		"MTEC/maintenance/set/#": mqtt.QoS1,
 		// DiscoveryQoS — publisher.Config's QoS, which the library applies
 		// to the SupersedeObserved snapshot as well as to the publishes.
-		"homeassistant/#": mqtt.QoS0,
+		// Since go-hamqtt v0.42.0 (HQ-P1-peer-04) the snapshot window is
+		// these two filters, which cover every config topic form, instead
+		// of "homeassistant/#".
+		"homeassistant/+/+/config":   mqtt.QoS0,
+		"homeassistant/+/+/+/config": mqtt.QoS0,
 	}
 	if len(filters) != len(want) {
 		t.Fatalf("subscribed to %v, want %d filters", filters, len(want))
@@ -473,5 +477,36 @@ func TestNilValueIsNotPublished(t *testing.T) {
 	}
 	if !sawOthers {
 		t.Error("the whole group was dropped, not just the nil value")
+	}
+}
+
+// TestTheDeviceDocumentPreflightUsesTheClientsPacketSize pins that the
+// size preflight asks the MQTT client for the PUBLISH packet's size
+// (go-mqtt v1.9.0's TCPClient.PublishSize) rather than estimating it: a
+// broker maximum exactly that size admits the document, one byte less
+// withholds it. The client is a real, unconnected go-mqtt client —
+// PublishSize needs no connection.
+func TestTheDeviceDocumentPreflightUsesTheClientsPacketSize(t *testing.T) {
+	c, _, _, _ := realTopicCoordinator(t)
+	client := mqtt.NewTCPClient(mqtt.TCPConfig{BrokerURL: "tcp://127.0.0.1:1883"})
+	c.deps.PublishSize = func(topic string, payload []byte, qos mqtt.QoS) (int, error) {
+		return client.PublishSize(topic, payload, qos)
+	}
+	payload, err := json.Marshal(c.haBundle)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	exact, err := client.PublishSize(c.haBundleTopic, payload, mqtt.QoS0)
+	if err != nil {
+		t.Fatalf("PublishSize: %v", err)
+	}
+
+	c.deps.BrokerMaxPacketSize = func() (uint32, bool) { return uint32(exact), true }
+	if !c.bundleFitsBroker() {
+		t.Errorf("a broker maximum of exactly %d bytes withheld the %d-byte document", exact, exact)
+	}
+	c.deps.BrokerMaxPacketSize = func() (uint32, bool) { return uint32(exact - 1), true }
+	if c.bundleFitsBroker() {
+		t.Errorf("a broker maximum of %d bytes admitted the %d-byte document", exact-1, exact)
 	}
 }

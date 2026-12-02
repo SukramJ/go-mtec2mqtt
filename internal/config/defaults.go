@@ -14,6 +14,14 @@ const (
 	// and keeps it.
 	DefaultMQTTTopic = "mtec"
 
+	// DefaultModbusSlave is the M-TEC inverter's Modbus unit id, applied
+	// when MODBUS_SLAVE is absent. Before, an absent key left unit id 0 on
+	// the wire, which behind a Modbus-TCP-to-serial gateway is the
+	// broadcast address (Modbus Messaging on TCP/IP §4.4.1.2): no device
+	// answers and every call times out (go-modbus decision 15, api-20).
+	// An explicit 0 is kept.
+	DefaultModbusSlave byte = 247
+
 	// DefaultMQTTMaintenance and DefaultMQTTStatsInterval are the
 	// mqtt-smarthome 2.0 §7 defaults: maintenance on, stats every 60 s.
 	DefaultMQTTMaintenance   = true
@@ -88,7 +96,7 @@ func rawHasKey(raw map[string]any, key string) bool {
 // applyDefaults fills in any field whose YAML+env round left it at its
 // zero value with the documented default. For fields where the zero
 // value is itself a legal, documented setting —
-// MQTT_MAINTENANCE, MQTT_STATS_INTERVAL, HASS_BIRTH_GRACETIME, REFRESH_NOW/CONFIG/DAY/STATIC/TOTAL,
+// MODBUS_SLAVE, MQTT_MAINTENANCE, MQTT_STATS_INTERVAL, HASS_BIRTH_GRACETIME, REFRESH_NOW/CONFIG/DAY/STATIC/TOTAL,
 // CHARGE_ACTIVE_VALUE, DISCHARGE_ACTIVE_VALUE (see [Validate]) — key
 // presence in raw, not the zero value, decides whether the default
 // applies: an explicit 0 must survive so Validate can reject (or
@@ -99,6 +107,10 @@ func rawHasKey(raw map[string]any, key string) bool {
 // Fields without a default — the mandatory connection parameters —
 // are left at zero and caught by [Validate].
 func applyDefaults(c *Config, raw map[string]any) {
+	if !rawHasKey(raw, "MODBUS_SLAVE") {
+		// 0 is a legal unit id (broadcast), so presence decides.
+		c.ModbusSlave = DefaultModbusSlave
+	}
 	if c.MQTTTopic == "" {
 		c.MQTTTopic = DefaultMQTTTopic
 	}

@@ -1,3 +1,37 @@
+# Unreleased
+
+## What's Changed
+
+### Changed
+- Dependency: `sukramj.dev/go-mqtt` 1.9.0 (was 1.8.0).
+- Dependency: `sukramj.dev/go-hamqtt` 0.42.0 (was 0.41.0).
+- Dependency: `sukramj.dev/go-ha-catalog` 0.5.0 (was 0.4.0).
+- Dependency: `sukramj.dev/go-modbus` 0.3.0 (was 0.2.0).
+- **`MODBUS_SLAVE` defaults to `247`** when the key is absent. Before, an
+  absent key sent unit id 0, the broadcast address behind a
+  Modbus-TCP-to-serial gateway, which no device answers. An explicit
+  value, `0` included, is kept.
+- **Home Assistant's birth is heard on `homeassistant/status` whatever
+  `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
+  default also under another discovery prefix; with a non-default
+  `HASS_BASE_TOPIC` the daemon listened on `<HASS_BASE_TOPIC>/status` and
+  never heard that birth. The add-on (fixed `homeassistant`) is
+  unaffected.
+- `<name>/maintenance/set/restart` is refused within 30 seconds of the
+  daemon's start (logged as `publisher.maintenance.restart_refused`), so
+  a repeated command cannot restart a supervised daemon in a loop.
+- The device document's size check against the broker's maximum packet
+  size uses the MQTT client's exact PUBLISH size instead of an estimate.
+- A Modbus read cut short by the daemon's own shutdown is no longer
+  logged as `coordinator.read_failed`, and the remaining register
+  clusters of that group are not tried.
+- A publish refused while the broker connection is down no longer counts
+  toward opening the MQTT circuit breaker, so the first publishes after
+  a reconnect are no longer refused.
+- The retained-config check before the device document is published
+  subscribes `<HASS_BASE_TOPIC>/+/+/config` and
+  `<HASS_BASE_TOPIC>/+/+/+/config` instead of `<HASS_BASE_TOPIC>/#`.
+
 # Version 4.1.0 (2026-10-27)
 
 ## What's Changed

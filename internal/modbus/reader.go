@@ -75,6 +75,12 @@ func (r *Reader) ReadGroup(ctx context.Context, g registers.Group) (map[string]a
 		if err != nil {
 			errs = append(errs,
 				fmt.Errorf("cluster start=%d count=%d: %w", c.Start, c.Count, err))
+			if ctx.Err() != nil {
+				// The caller's context ended (go-modbus v0.3.0 reports
+				// that as context.Canceled / DeadlineExceeded): every
+				// remaining cluster would fail the same way.
+				break
+			}
 			continue
 		}
 		decodeClusterInto(out, c, raw, &errs)

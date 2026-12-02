@@ -138,7 +138,7 @@ At a minimum you need:
 ```yaml
 MODBUS_IP: 192.168.1.50      # inverter / espressif gateway address
 MODBUS_PORT: 502             # firmware ≥ V27.52.4.0
-MODBUS_SLAVE: 247            # the other common default is 252
+MODBUS_SLAVE: 247            # optional, default 247; the other common value is 252
 MODBUS_TIMEOUT: 5
 
 MQTT_SERVER: localhost
@@ -147,6 +147,10 @@ MQTT_TOPIC: mtec             # optional, the instance name; default "mtec"
 
 HASS_ENABLE: true            # optional Home Assistant discovery
 ```
+
+`MODBUS_SLAVE` is the inverter's Modbus unit id. Left out, it is `247`
+(before, an absent key sent unit id 0, the broadcast address behind a
+serial gateway, which nothing answers); an explicit `0` is kept.
 
 `MQTT_TOPIC` is the **instance name**, the first level of every topic
 (`<name>/status/…`, `<name>/connected`, …). It defaults to `mtec`; a value
@@ -233,7 +237,7 @@ can manage the daemon over MQTT:
 | Topic | Effect |
 | --- | --- |
 | `<name>/maintenance/set/loglevel` | `error` / `warn` / `info` / `debug` — changes the daemon's log level until the next start |
-| `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`, exit 0) — **only** when a supervisor restarts the process, otherwise refused and logged at `warn` |
+| `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`, exit 0) — **only** when a supervisor restarts the process and not within 30 s of the daemon's start, otherwise refused and logged at `warn` |
 | `<name>/maintenance/stats` | retained process statistics (`rss`, `heapUsed`, `heapTotal`, `cpu`, `uptime`, `ts`) every `MQTT_STATS_INTERVAL` seconds |
 
 ```yaml
@@ -314,7 +318,9 @@ topic at start-up**, as
 `coordinator.discovery_bundle_built topic=<hass_base>/device/<node-id>/config`.
 
 `<hass_base>` is `HASS_BASE_TOPIC`, `homeassistant` unless you changed it;
-a trailing slash is trimmed.
+a trailing slash is trimmed. Home Assistant's birth message is heard on
+`homeassistant/status` whatever `HASS_BASE_TOPIC` says: Home Assistant
+announces itself there by default even under another discovery prefix.
 
 ### Status payloads
 

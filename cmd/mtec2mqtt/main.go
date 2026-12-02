@@ -354,6 +354,9 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 			}
 			return res.MaximumPacketSize, true
 		},
+		PublishSize: func(topic string, payload []byte, qos mqtt.QoS) (int, error) {
+			return mqttClient.PublishSize(topic, payload, qos)
+		},
 	})
 
 	// Registered before Start so the first connect announces too. The

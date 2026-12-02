@@ -485,6 +485,43 @@ func TestMQTTTopicDefaultsToMtecAndKeepsAnExplicitValue(t *testing.T) {
 	}
 }
 
+// TestModbusSlaveDefaultsTo247AndKeepsAnExplicitValue: an absent
+// MODBUS_SLAVE is the M-TEC unit id 247, not 0 — behind a serial gateway
+// unit 0 is the broadcast address, which nothing answers (go-modbus
+// decision 15, api-20). An explicit value, 0 included, is the operator's.
+func TestModbusSlaveDefaultsTo247AndKeepsAnExplicitValue(t *testing.T) {
+	noSlave := strings.Replace(minimumYAML, "MODBUS_SLAVE: 247\n", "", 1)
+	c, err := Load(strings.NewReader(noSlave), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.ModbusSlave != DefaultModbusSlave || DefaultModbusSlave != 247 {
+		t.Errorf("MODBUS_SLAVE unset: got %d, want 247", c.ModbusSlave)
+	}
+	for _, tc := range []struct {
+		yaml string
+		env  map[string]string
+		want byte
+	}{
+		{yaml: noSlave + "MODBUS_SLAVE: 0\n", want: 0},
+		{yaml: noSlave + "MODBUS_SLAVE: 252\n", want: 252},
+		{yaml: noSlave, env: map[string]string{"MTEC_MODBUS_SLAVE": "255"}, want: 255},
+		{yaml: noSlave, env: map[string]string{"MTEC_MODBUS_SLAVE": "0"}, want: 0},
+	} {
+		var env Env
+		if tc.env != nil {
+			env = fakeEnv{vars: tc.env}
+		}
+		c, err := Load(strings.NewReader(tc.yaml), env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.ModbusSlave != tc.want {
+			t.Errorf("yaml %q env %v: MODBUS_SLAVE = %d, want %d", tc.yaml, tc.env, c.ModbusSlave, tc.want)
+		}
+	}
+}
+
 func TestMQTTTopicRefusesWhatCannotBePublished(t *testing.T) {
 	noTopic := strings.Replace(minimumYAML, "MQTT_TOPIC: MTEC\n", "", 1)
 	for _, bad := range []string{"mtec/#", "a+b", "$SYS", "home//mtec"} {
