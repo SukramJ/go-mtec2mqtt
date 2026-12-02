@@ -581,3 +581,36 @@ func TestTheBirthSubscriptionIsHomeAssistantsOwnBirthTopic(t *testing.T) {
 		}
 	}
 }
+
+// TestTheBirthSubscriptionFollowsHASSBirthTopic: with HASS_BIRTH_TOPIC set
+// the runtime's BirthTopic is the configured topic, and the subscription
+// the inbound handler opens is that topic — the option flows through the
+// runtime, not a second spelling.
+func TestTheBirthSubscriptionFollowsHASSBirthTopic(t *testing.T) {
+	const birth = "ha/disc/status"
+	cfg := buildConfig(t, true)
+	cfg.HASSBaseTopic = "ha/disc"
+	cfg.HASSBirthTopic = birth
+
+	mqttStub := newStubMQTT()
+	deps := Deps{
+		Cfg:     cfg,
+		Catalog: &registers.Map{},
+		Modbus:  &stubModbus{},
+		Reader:  newStubReader(),
+		MQTT:    mqttStub,
+		Logger:  slog.New(slog.DiscardHandler),
+	}
+	wirePlanes(t, &deps, mqttStub)
+	c := New(deps)
+	if got := c.ha().BirthTopic(); got != birth {
+		t.Fatalf("Runtime.BirthTopic() = %q, want the configured %q", got, birth)
+	}
+	if err := c.installInboundHandler(t.Context()); err != nil {
+		t.Fatalf("installInboundHandler: %v", err)
+	}
+	t.Cleanup(func() { c.stopCommands(context.Background()) })
+	if got := mqttStub.countSubscribes(birth); got != 1 {
+		t.Errorf("subscribed %s %d times, want 1 (subscriptions: %v)", birth, got, mqttStub.subscribes)
+	}
+}

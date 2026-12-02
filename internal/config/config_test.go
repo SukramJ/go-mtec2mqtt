@@ -575,3 +575,36 @@ func TestMaintenanceDefaultsAndExplicitValues(t *testing.T) {
 		t.Error("negative MQTT_STATS_INTERVAL accepted")
 	}
 }
+
+// HASS_BIRTH_TOPIC is optional: unset it is empty (go-hamqtt's default,
+// homeassistant/status, applies), set it is the trimmed value, and a
+// value that is not an MQTT topic name is refused naming the key.
+func TestHASSBirthTopic(t *testing.T) {
+	c, err := Load(strings.NewReader(minimumYAML), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HASSBirthTopic != "" {
+		t.Errorf("unset: HASS_BIRTH_TOPIC = %q, want empty", c.HASSBirthTopic)
+	}
+	c, err = Load(strings.NewReader(minimumYAML+"HASS_BIRTH_TOPIC: \" ha/birth \"\n"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HASSBirthTopic != "ha/birth" {
+		t.Errorf("set: HASS_BIRTH_TOPIC = %q, want ha/birth", c.HASSBirthTopic)
+	}
+	c, err = Load(strings.NewReader(minimumYAML), fakeEnv{vars: map[string]string{"MTEC_HASS_BIRTH_TOPIC": "ha/birth"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HASSBirthTopic != "ha/birth" {
+		t.Errorf("env: HASS_BIRTH_TOPIC = %q, want ha/birth", c.HASSBirthTopic)
+	}
+	for _, bad := range []string{"ha/#", "ha/+/status", "ha/\x00"} {
+		_, err := Load(strings.NewReader(minimumYAML), fakeEnv{vars: map[string]string{"MTEC_HASS_BIRTH_TOPIC": bad}})
+		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
+			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
+		}
+	}
+}

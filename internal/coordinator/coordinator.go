@@ -201,6 +201,12 @@ const CommandQoS = publisher.QoSAtLeastOnce
 func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 	return publisher.Config{
 		Prefix: cfg.HASSBaseTopic,
+		// Empty is go-hamqtt's default, homeassistant/status: Home
+		// Assistant's default birth topic whatever the discovery prefix
+		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
+		// changed it in the MQTT integration. The coordinator's birth
+		// subscription reads it back through Runtime.BirthTopic.
+		BirthTopic: cfg.HASSBirthTopic,
 		// mqtt-smarthome 2.0: the Last Will writes 0 on `<name>/connected`,
 		// AnnounceOnline the level SetConnected last set.
 		Layout: hass.NewLayout(cfg.MQTTTopic),

@@ -235,7 +235,6 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		TLSConfig: tlsConfig,
 		Logger:    logger,
 	})
-	mqttLifecycle := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), mqttClient)
 	// Circuit breaker between the coordinator and the broker: during a
 	// degraded-broker phase (TCP link up, acks missing) publishes fail
 	// fast with mqtt.ErrCircuitOpen instead of each stalling on the ack
@@ -250,6 +249,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 				slog.String("to", to.String()))
 		},
 	})
+	mqttLifecycle := newMQTTLifecycle(mqttClient, breaker)
 	// The runtime publishes through the breaker and subscribes around it,
 	// for the same reason the coordinator's client is split: breaking the
 	// subscribe path would only delay resubscription after a reconnect
@@ -659,4 +659,16 @@ func (d *deferredTransport) Unsubscribe(ctx context.Context, filter string) erro
 		return err
 	}
 	return tr.Unsubscribe(ctx, filter)
+}
+
+// newMQTTLifecycle builds the client's reconnect lifecycle with the
+// breaker's Reset as its first OnConnect callback, ahead of every
+// announcement registered after it. A connection drop fails each QoS 1
+// publish in flight with ErrConnectionLost, and each counts, so one drop
+// can leave the circuit open although the link is back; go-mqtt v1.9.0
+// recommends Breaker.Reset from Lifecycle.OnConnect for exactly this.
+func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecycle {
+	lc := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), client)
+	lc.OnConnect(func(context.Context) { breaker.Reset() })
+	return lc
 }

@@ -145,6 +145,10 @@ func applyDefaults(c *Config, raw map[string]any) {
 	// discovery topic still does. Trimmed here, once, so there is nothing
 	// left for a second spelling to disagree about.
 	c.HASSBaseTopic = NormalizeHASSBaseTopic(c.HASSBaseTopic)
+	// Compared byte for byte with what Home Assistant publishes; stray
+	// spaces from YAML or an env var would never match. Empty stays empty:
+	// the library's default applies.
+	c.HASSBirthTopic = strings.TrimSpace(c.HASSBirthTopic)
 	if !rawHasKey(raw, "HASS_BIRTH_GRACETIME") {
 		// An explicit HASS_BIRTH_GRACETIME: 0 disables the startup
 		// grace wait — only default when the key is truly absent.

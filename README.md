@@ -321,6 +321,8 @@ topic at start-up**, as
 a trailing slash is trimmed. Home Assistant's birth message is heard on
 `homeassistant/status` whatever `HASS_BASE_TOPIC` says: Home Assistant
 announces itself there by default even under another discovery prefix.
+Set `HASS_BIRTH_TOPIC` only if you changed the birth topic in the MQTT
+integration's options.
 
 ### Status payloads
 

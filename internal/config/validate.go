@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"sukramj.dev/go-hamqtt/topic"
+	"sukramj.dev/go-mqtt/protocol"
 )
 
 // ValidationError is returned by [Validate] when the loaded config
@@ -88,6 +89,11 @@ func Validate(c *Config) error {
 	}
 
 	// --- HASS ---
+	if c.HASSBirthTopic != "" {
+		if err := protocol.ValidateTopicName(c.HASSBirthTopic); err != nil {
+			add("HASS_BIRTH_TOPIC %q is not a valid MQTT topic name: %v", c.HASSBirthTopic, err)
+		}
+	}
 	if c.HASSBirthGracetime < 0 || c.HASSBirthGracetime > 600 {
 		add("HASS_BIRTH_GRACETIME must be 0..600 seconds, got %d", c.HASSBirthGracetime)
 	}
