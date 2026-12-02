@@ -1,4 +1,4 @@
-# Unreleased
+# Version 4.2.0 (2026-12-02)
 
 ## What's Changed
 
