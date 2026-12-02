@@ -134,17 +134,16 @@ func applyDefaults(c *Config, raw map[string]any) {
 	}
 	// Normalised, not merely defaulted. HASS_BASE_TOPIC is a topic PREFIX
 	// and every consumer of it appends "/<something>", so a value written
-	// "homeassistant/" produced a double slash in one spelling and not in
-	// another: go-hamqtt's publisher.BirthTopic and BundleConfigTopic trim
-	// the slash, while this daemon's own "<base>/status" concatenation did
-	// not. The daemon then subscribed "homeassistant//status" while Home
-	// Assistant announces its birth on "homeassistant/status" — an empty
-	// MQTT topic level is legal and distinct, so the two never meet. The
-	// consequence was silent in both logs: after EVERY Home Assistant
-	// restart the entities were gone until the DAEMON was restarted,
-	// because discoverySent is only cleared by a birth that never arrived.
-	// Trimmed here, once, so there is nothing left for a second spelling to
-	// disagree about.
+	// "homeassistant/" produces a double slash in any spelling that does
+	// not trim it. That bit once: go-hamqtt's BundleConfigTopic trimmed the
+	// slash while this daemon's own birth subscription, then built as
+	// "<base>/status", did not, so it subscribed "homeassistant//status"
+	// and never heard a birth — silently, after EVERY Home Assistant
+	// restart, until the daemon was restarted. The birth topic no longer
+	// derives from the prefix at all (it is the runtime's BirthTopic,
+	// homeassistant/status by default, since go-hamqtt v0.42.0), but every
+	// discovery topic still does. Trimmed here, once, so there is nothing
+	// left for a second spelling to disagree about.
 	c.HASSBaseTopic = NormalizeHASSBaseTopic(c.HASSBaseTopic)
 	if !rawHasKey(raw, "HASS_BIRTH_GRACETIME") {
 		// An explicit HASS_BIRTH_GRACETIME: 0 disables the startup
@@ -186,13 +185,13 @@ func applyDefaults(c *Config, raw map[string]any) {
 // Exported because the normalisation is the fix, not a formatting detail:
 // HASS_BASE_TOPIC is a PREFIX and every consumer appends "/<something>" to
 // it, so a value written "homeassistant/" produced a double slash in one
-// spelling and not in another. go-hamqtt's publisher.BirthTopic and
-// BundleConfigTopic trim it; the daemon's own "<base>/status"
-// concatenation did not, so it subscribed "homeassistant//status" while
-// Home Assistant announces its birth on "homeassistant/status". An empty
-// MQTT topic level is legal and distinct, so the two never met — and the
-// consequence was that after every Home Assistant restart the entities
-// stayed gone until the daemon was restarted, silently in both logs.
+// spelling and not in another. go-hamqtt's BundleConfigTopic trims it; the
+// daemon's own birth subscription, then built as "<base>/status", did not,
+// so it subscribed "homeassistant//status" and never met Home Assistant's
+// birth — after every Home Assistant restart the entities stayed gone
+// until the daemon was restarted, silently in both logs. Since go-hamqtt
+// v0.42.0 the birth topic is the runtime's BirthTopic and no longer built
+// from the prefix; the discovery topics still are.
 //
 // Normalising at the boundary means there is nothing left for a second
 // spelling downstream to disagree about.

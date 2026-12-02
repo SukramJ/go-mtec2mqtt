@@ -10,7 +10,9 @@
 - **`MODBUS_SLAVE` defaults to `247`** when the key is absent. Before, an
   absent key sent unit id 0, the broadcast address behind a
   Modbus-TCP-to-serial gateway, which no device answers. An explicit
-  value, `0` included, is kept.
+  value, `0` included, is kept. A config without `MODBUS_SLAVE` used to
+  send unit 0; if your inverter's unit id is not 247, set it explicitly.
+  The add-on is unaffected: it always passes its `modbus_slave` option.
 - **Home Assistant's birth is heard on `homeassistant/status` whatever
   `HASS_BASE_TOPIC` is.** Home Assistant announces itself there by
   default also under another discovery prefix; with a non-default
@@ -31,6 +33,11 @@
 - The retained-config check before the device document is published
   subscribes `<HASS_BASE_TOPIC>/+/+/config` and
   `<HASS_BASE_TOPIC>/+/+/+/config` instead of `<HASS_BASE_TOPIC>/#`.
+- A `set` command whose value is wrapped and empty or blank
+  (`{"val":""}`, `{"val":"  "}`) is now dropped like an empty payload
+  (logged at debug as `publisher.command.empty_set`), and a wrapped
+  string value loses its leading and trailing spaces, as a plain payload
+  already did.
 
 # Version 4.1.0 (2026-10-27)
 

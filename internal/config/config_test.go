@@ -424,9 +424,10 @@ func TestMQTTBrokerURL(t *testing.T) {
 // every one of them hardcodes "homeassistant".
 //
 // HASS_BASE_TOPIC is a topic PREFIX and every consumer appends
-// "/<something>" to it. go-hamqtt's publisher.BirthTopic and
-// BundleConfigTopic trim a trailing slash; this daemon's own
-// "<base>/status" concatenation did not, so an operator who wrote
+// "/<something>" to it. go-hamqtt's BundleConfigTopic trims a trailing
+// slash; this daemon's own "<base>/status" birth subscription (since
+// go-hamqtt v0.42.0 the runtime's BirthTopic instead) did not, so an
+// operator who wrote
 // "homeassistant/" had the daemon subscribe "homeassistant//status" while
 // Home Assistant announces its birth on "homeassistant/status". An empty
 // MQTT topic level is legal and distinct, so the two never met — and the
