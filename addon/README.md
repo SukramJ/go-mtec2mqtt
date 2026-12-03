@@ -44,7 +44,7 @@ image: "ghcr.io/sukramj/go-mtec2mqtt-addon-{arch}"
 ```
 
 When `image:` is present, the Supervisor substitutes `{arch}`
-(`amd64`/`aarch64`/`armv7`) and **pulls** that image at the tag matching the
+(`amd64`/`aarch64`) and **pulls** that image at the tag matching the
 add-on `version:`. These per-arch images bundle the HA base, bashio and the
 `run.sh` entrypoint, and are published by
 `.github/workflows/addon-image.yml`. This path is fast and needs no toolchain

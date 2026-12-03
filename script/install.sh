@@ -69,8 +69,7 @@ done
 case "$(uname -m)" in
 	x86_64|amd64) ARCH=amd64 ;;
 	aarch64|arm64) ARCH=arm64 ;;
-	armv7l|armhf) ARCH=arm ;;
-	*) die "unsupported architecture: $(uname -m) (need x86_64, aarch64, or armv7)" ;;
+	*) die "unsupported architecture: $(uname -m) (need x86_64 or aarch64)" ;;
 esac
 
 # --- interactive prompts ----------------------------------------------------
