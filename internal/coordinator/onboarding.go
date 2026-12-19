@@ -18,9 +18,9 @@ import (
 	"github.com/SukramJ/go-mtec2mqtt/internal/registers"
 )
 
-// webDeviceID is the dashboard's device ID of the inverter until its
+// WebDeviceID is the dashboard's device ID of the inverter until its
 // serial is known (internal/web).
-const webDeviceID = "inverter"
+const WebDeviceID = "inverter"
 
 // Onboarding offers the device actions of the diagnostics section for the
 // one inverter: the device profile is the register catalogue with each
@@ -34,7 +34,7 @@ type Onboarding struct{ c *Coordinator }
 func (c *Coordinator) Onboarding() *Onboarding { return &Onboarding{c: c} }
 
 func (o *Onboarding) check(device string) error {
-	if device == webDeviceID {
+	if device == WebDeviceID {
 		return nil
 	}
 	if tp, ok := o.c.loadTopicParts(); ok && device == tp.serial {

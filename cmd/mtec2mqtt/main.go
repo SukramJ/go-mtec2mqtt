@@ -32,6 +32,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui"
 	"github.com/SukramJ/go-bridgeui/diagreport"
 	"golang.org/x/sync/errgroup"
 
@@ -118,8 +119,13 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	var catalogSize atomic.Int64
 	traffic := &diag.Traffic{}
 	var reports *diagreport.Store
+	// heads carries each kept report's head to `<name>/maintenance/report`
+	// once the broker is up, without holding up the operation.
+	var heads *diagreport.Heads
 	if capture != nil {
-		reports = openReports(logger, capture, &cfgRef, func() int { return int(catalogSize.Load()) })
+		heads = diagreport.NewHeads()
+		heads.Logger = logger
+		reports = openReports(logger, capture, &cfgRef, func() int { return int(catalogSize.Load()) }, heads.Offer)
 	}
 	startup := diag.NewStartup(beginStartup(reports), traffic)
 	// A start report still open when run returns never reached the STATIC
@@ -345,6 +351,15 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// otherwise systemd, Kubernetes or a container marker counts. Anything
 	// else refuses it at warn, because without a supervisor a restart is a
 	// stop.
+	//
+	// `maintenance/set/report` cuts the inverter's device report when the
+	// reports are kept; the profile reader is the coordinator's, set below
+	// before MQTT starts.
+	var commands map[string]publisher.MaintenanceHandler
+	deviceReports := &bridgeui.DeviceReports{Store: reports, Logger: logger}
+	if reports != nil {
+		commands = map[string]publisher.MaintenanceHandler{"report": reportCommand(ctx, deviceReports)}
+	}
 	instance := publisher.NewInstance(haLink, publisher.InstanceConfig{
 		Layout:              hass.NewLayout(cfg.MQTTTopic),
 		Name:                hass.OriginName,
@@ -355,6 +370,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		Supervised:          publisher.DetectSupervised(config.EnvPrefix + "SUPERVISED"),
 		Shutdown:            cancel,
 		StatsInterval:       publisher.StatsInterval(cfg.MQTTStatsInterval),
+		Commands:            commands,
 		Logger:              logger,
 	})
 
@@ -411,6 +427,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		Probe:               unitProbe(cfg, catalog),
 	})
 
+	deviceReports.Onboarding = c.Onboarding()
 	// Registered before Start so the first connect announces too. The
 	// will only fires on ungraceful death; without a matching birth
 	// publish a single network blip would leave the retained availability
@@ -439,6 +456,13 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// publish (broker away) is retried at the next tick by the library;
 	// ErrStatsOff means maintenance or the interval is off.
 	go func() { _ = instance.RunStats(ctx) }()
+	if heads != nil && instance.Maintenance() {
+		go func() {
+			_ = heads.Run(ctx, func(pctx context.Context, body []byte) error {
+				return instance.PublishMaintenance(pctx, body, "report")
+			})
+		}()
+	}
 
 	if !cfg.WebEnable {
 		return c.Run(ctx)
@@ -778,10 +802,18 @@ func unitProbe(cfg *config.Config, catalog *registers.Map) func(context.Context)
 	}
 }
 
+// reportCommand is `<name>/maintenance/set/report`: the bridge serves one
+// inverter, so any payload cuts its device report, in the background under
+// the daemon's ctx — the handler's own ends when it returns — one at a
+// time.
+func reportCommand(ctx context.Context, reports *bridgeui.DeviceReports) publisher.MaintenanceHandler {
+	return func(context.Context, publisher.SetValue) { reports.Request(ctx, coordinator.WebDeviceID) }
+}
+
 // openReports opens the diagnostic report store in diag.Dir; a directory
 // that cannot be created is no reason not to run: the reports then stay in
 // memory.
-func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], catalogSize func() int) *diagreport.Store {
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], catalogSize func() int, onReport func(diagreport.Summary)) *diagreport.Store {
 	opts := diagreport.Options{
 		Dir:         diag.Dir(os.Getenv),
 		Bridge:      diag.Bridge(),
@@ -790,6 +822,7 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		Classifiers: []diagreport.Classifier{diag.Classify},
 		Describe:    diag.Describe,
 		Environment: diag.Environment(cfg.Load, catalogSize),
+		OnReport:    onReport,
 		Logger:      logger,
 	}
 	reports, err := diagreport.Open(opts)

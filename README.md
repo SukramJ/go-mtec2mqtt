@@ -239,6 +239,8 @@ can manage the daemon over MQTT:
 | `<name>/maintenance/set/loglevel` | `error` / `warn` / `info` / `debug` — changes the daemon's log level until the next start |
 | `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`, exit 0) — **only** when a supervisor restarts the process and not within 30 s of the daemon's start, otherwise refused and logged at `warn` |
 | `<name>/maintenance/stats` | retained process statistics (`rss`, `heapUsed`, `heapTotal`, `cpu`, `uptime`, `ts`) every `MQTT_STATS_INTERVAL` seconds |
+| `<name>/maintenance/set/report` | any payload: cuts the inverter's device profile report in the background, without the web UI; a request while one runs is dropped |
+| `<name>/maintenance/report` | retained head of the newest diagnostic report (`id`, `kind`, `subject`, `model`, `trigger`, `start`, `end`, `outcome`, `code`, `responsibility`, `summary`), published when a report is kept — for a Home Assistant notification |
 
 ```yaml
 MQTT_MAINTENANCE: true       # false switches all three off
