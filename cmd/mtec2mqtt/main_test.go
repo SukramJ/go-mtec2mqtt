@@ -46,7 +46,7 @@ func TestStartMQTTRetriesUntilBrokerAccepts(t *testing.T) {
 	t.Parallel()
 
 	st := &flakyStarter{failures: 2}
-	err := startMQTT(t.Context(), st, time.Millisecond, 4*time.Millisecond, discardLogger())
+	err := startMQTT(t.Context(), st, time.Millisecond, 4*time.Millisecond, discardLogger(), nil)
 	if err != nil {
 		t.Fatalf("startMQTT: %v, want success after retries", err)
 	}
@@ -65,7 +65,7 @@ func TestStartMQTTStopsCleanlyOnCancel(t *testing.T) {
 	cancel() // signal arrives while the broker is still unreachable
 	st := &flakyStarter{failures: int(^uint(0) >> 1)}
 
-	err := startMQTT(ctx, st, time.Millisecond, time.Millisecond, discardLogger())
+	err := startMQTT(ctx, st, time.Millisecond, time.Millisecond, discardLogger(), nil)
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("startMQTT: %v, want context.Canceled", err)
 	}

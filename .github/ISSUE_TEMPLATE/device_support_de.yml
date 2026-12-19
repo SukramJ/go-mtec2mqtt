@@ -1,0 +1,71 @@
+name: Geräteunterstützung (Deutsch)
+description: Ein Wechselrichter oder ein Register wird nicht oder nur teilweise unterstützt — ein Wert fehlt, ist falsch oder erscheint als unbekannt.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Dieses Formular ist für Wechselrichter und Register, die die Bridge noch nicht gut abbildet.
+        Am meisten hilft der **Gerätesteckbrief** aus der Web-Oberfläche der Bridge: Diagnose →
+        „Gerätesteckbrief erstellen“ → „Issue öffnen“. Er listet jedes Register des Katalogs mit
+        seinem letzten Wert und dem, was die Bridge daraus macht — die Arbeitsliste für das
+        Mapping —, auch Werte, für die der Katalog keine Bezeichnung hat.
+
+        Ein **Anlern-Mitschnitt** zeigt dazu, wie sich der Wechselrichter verhält, während Du etwas
+        änderst: Diagnose → „Mitschnitt starten“, dann in der M-TEC-App oder am Wechselrichter
+        bedienen und jeden Schritt notieren („Batteriemodus auf Backup gestellt“) samt dem, was die
+        Bridge nicht sehen kann. Die Bridge liest den Wechselrichter nur bei jeder Abfrage
+        (REFRESH_NOW); lass jedem Schritt bis zur nächsten Abfrage Zeit. Beende ihn und füge seinen
+        Issue-Text unten ein.
+
+        Beides zeichnet die Bridge selbst auf, ohne Passwörter, Adresse und Seriennummer des
+        Wechselrichters. Es sind Rohdaten, keine Analyse: bitte keine KI-generierten Analysen oder
+        Mapping-Vorschläge beifügen; siehe
+        [AI_POLICY.md](https://github.com/SukramJ/go-mtec2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Wechselrichter
+      placeholder: "z. B.: 8.0K-25A-3P, Firmware V27.52.4.0-V3.4.5.6"
+      description: Modell und Firmware des Wechselrichters, wie die Web-Oberfläche der Bridge oder die M-TEC-App sie zeigen.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: Was fehlt oder falsch ist
+      description: >-
+        In Deinen eigenen Worten: welcher Wert fehlt oder falsch ist, was Du erwartet hast. Wenn Du
+        weißt, wie die M-TEC-App ihn zeigt, schreib es dazu.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-mtec2mqtt-Version
+      placeholder: 4.3.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnosebericht
+      placeholder: Füge hier den Issue-Text des Gerätesteckbriefs ein.
+      description: >-
+        Der Gerätesteckbrief aus Diagnose → „Gerätesteckbrief erstellen“ → „Issue öffnen“ (der
+        Text wird für Dich kopiert) oder „Issue-Text kopieren“, unverändert eingefügt.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Anlern-Mitschnitt (optional)
+      placeholder: Füge hier den Issue-Text des Mitschnitts ein.
+      description: >-
+        Ein Anlern-Mitschnitt, während Du etwas geändert hast, unverändert eingefügt. Notiere darin,
+        was Du getan und was Du beobachtet hast.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Weitere Informationen
+      description: Screenshots der M-TEC-App, alles Weitere, was hilft.

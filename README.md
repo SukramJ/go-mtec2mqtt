@@ -239,6 +239,8 @@ can manage the daemon over MQTT:
 | `<name>/maintenance/set/loglevel` | `error` / `warn` / `info` / `debug` — changes the daemon's log level until the next start |
 | `<name>/maintenance/set/restart` | graceful shutdown (`connected` → `0`, exit 0) — **only** when a supervisor restarts the process and not within 30 s of the daemon's start, otherwise refused and logged at `warn` |
 | `<name>/maintenance/stats` | retained process statistics (`rss`, `heapUsed`, `heapTotal`, `cpu`, `uptime`, `ts`) every `MQTT_STATS_INTERVAL` seconds |
+| `<name>/maintenance/set/report` | any payload: cuts the inverter's device profile report in the background, without the web UI; a request while one runs is dropped |
+| `<name>/maintenance/report` | retained head of the newest diagnostic report (`id`, `kind`, `subject`, `model`, `trigger`, `start`, `end`, `outcome`, `code`, `responsibility`, `summary`), published when a report is kept — for a Home Assistant notification |
 
 ```yaml
 MQTT_MAINTENANCE: true       # false switches all three off
@@ -422,6 +424,59 @@ topics and leaves the old ones retained.
 > **A register removed from `registers.yaml`** leaves its entity behind in
 > Home Assistant: a document that no longer names a component does not
 > remove it. Delete the entity in Home Assistant.
+
+## Diagnostic reports
+
+Every start, every run of failed polls or reconnects, and every refused or
+failed write leaves a **diagnostic report**: the steps with their typed
+errors (the Modbus exception, the broker's reason code), the Modbus
+requests of the operation at header level (function, unit id, register
+range, result — never a value written), and the debug log of exactly that
+operation, whatever `DEBUG` is set to. A failed write is read back once,
+so the report says what the inverter holds afterwards. A fixed table of
+codes reads it into a diagnosis with who acts and what to try. The web UI
+lists the reports under **Diagnostics**; "Open issue" opens the bug form
+prefilled and copies the report for pasting. No variant carries a
+password — they are masked on the console log too; the public one also
+hashes `MODBUS_IP`, the broker and the inverter's serial number.
+
+When the inverter accepts the connection but does not answer the first
+read under `MODBUS_SLAVE`, the bridge runs a **unit-id probe** once: with
+its own connection closed, it reads the serial-number register under
+`MODBUS_SLAVE`, 247, 252, 255 and 1, one short connection at a time, and
+names the unit id that answers (`modbus-unit-mismatch`).
+
+For an inverter with missing or wrong values, **Create device profile**
+lists every register of `registers.yaml` with its last value and what the
+bridge makes of it (curated: a Home Assistant entity, or MQTT only by
+design; skipped: not polled; unknown: a value its labels do not cover). A **learn
+recording** captures every value that changes at the polls while you act
+in the M-TEC app, with your notes. Both only read what the polls read and
+go into the *Device support* issue form.
+
+The newest 20 reports per kind are kept in `$MTEC_DATA_DIR/diagreports`
+(the add-on: `/data/diagreports`), else
+`$XDG_STATE_HOME/mtec2mqtt/diagreports` or
+`~/.local/state/mtec2mqtt/diagreports`; without a writable directory
+they stay in memory. In a container, mount a volume and set
+`MTEC_DATA_DIR`.
+
+| Code | Who acts | Meaning |
+| --- | --- | --- |
+| `modbus-unreachable` | network | no TCP connection to `MODBUS_IP:MODBUS_PORT`, or it was lost |
+| `modbus-timeout` | inverter | the connection stands, but no answer within `MODBUS_TIMEOUT` |
+| `modbus-unit-mismatch` | you | the inverter answers under another unit id than `MODBUS_SLAVE` |
+| `modbus-tid-mismatch` | network | a stale answer, typically of a second Modbus client |
+| `modbus-connection-closed` | inverter | the inverter closed the connection during a request |
+| `modbus-exception-illegal-address` | bridge | a register of the catalogue does not exist on this firmware |
+| `modbus-exception` | inverter | another Modbus exception |
+| `inverter-identity-missing` | inverter | the STATIC read gave no usable serial number |
+| `register-catalog-missing`, `register-catalog-invalid` | you | `registers.yaml` not found, or it does not load |
+| `value-unmapped` | bridge | a value the catalogue has no label for |
+| `command-target-unknown`, `command-value-invalid` | you | a command names no writable register, or a value it does not take |
+| `write-refused` | inverter | the inverter answered the write with an exception |
+| `command-queue-full` | you | too many commands at once |
+| `config-invalid`, `command-unroutable`, `mqtt-*`, `internal` | — | shared by all bridges (go-bridgeui) |
 
 ## Development
 
