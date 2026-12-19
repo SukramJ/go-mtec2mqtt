@@ -28,7 +28,7 @@
   id that answers.
 - **Device profile and learn recording** for the inverter: every register
   of `registers.yaml` with its last value and what the bridge makes of it
-  (values the catalogue has no label for are listed as unknown; the first
+  (MQTT-only registers count as curated; values the catalogue has no label for are listed as unknown; the first
   one cuts a profile on its own, code `value-unmapped`), and a recording of
   every value that changes at the polls while you act, with your notes.
   New issue form *Device support* (`device_support.yml`, also in German).

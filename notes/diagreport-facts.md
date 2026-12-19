@@ -92,9 +92,12 @@ which `coordinator.static_initialised` also carries).
 The dashboard's one device is the inverter (`internal/web`, ID = serial,
 `inverter` before it is known). The profile lists every Modbus register of
 `registers.yaml` with its last polled value: curated (polled, a Home
-Assistant entity), generic (polled, MQTT only — no hass hints), skipped
-(no group: not polled; or a `hass_component_type` the builder does not
-emit), unknown (a value its `hass_value_items` have no label for). The
+Assistant entity; or polled without hass hints, published on MQTT only
+on purpose — mapping `<group>/<key> (mqtt only)`, owner decision
+2026-12-19, so `device-partial` marks real gaps only), skipped (no group:
+not polled; or a `hass_component_type` the builder does not emit),
+unknown (a value its `hass_value_items` have no label for). No register
+is generic: the bridge has no fallback mapping. The
 pseudo-registers are the bridge's computations and are left out. The
 model is known when the equipment code resolves (`equipmentLookup`).
 

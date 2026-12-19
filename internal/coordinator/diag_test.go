@@ -166,11 +166,16 @@ func TestDeviceProfileCoverage(t *testing.T) {
 		cov[cp.Key] = cp.Coverage
 	}
 	want := map[string]diagreport.Coverage{
-		"52000": diagreport.CoverageUnknown, "11000": diagreport.CoverageCurated, "10000": diagreport.CoverageGeneric,
+		"52000": diagreport.CoverageUnknown, "11000": diagreport.CoverageCurated, "10000": diagreport.CoverageCurated,
 	}
 	for k, v := range want {
 		if cov[k] != v {
 			t.Errorf("coverage of %s = %s, want %s", k, cov[k], v)
+		}
+	}
+	for _, cp := range rep.Device.Capabilities {
+		if cp.Key == "10000" && (cp.Mapping != "static/serial_no (mqtt only)" || len(cp.Entities) != 0) {
+			t.Errorf("an MQTT-only register: mapping %q, entities %v", cp.Mapping, cp.Entities)
 		}
 	}
 	if _, ok := cov["consumption"]; ok {
@@ -215,5 +220,23 @@ func TestWatchFeedsChanges(t *testing.T) {
 	}
 	if _, _, _, err := c.Onboarding().Watch(t.Context(), "other", rec); err == nil {
 		t.Fatal("an unknown device was accepted")
+	}
+}
+
+// A known model whose every register is mapped — MQTT-only ones included
+// (owner decision 2026-12-19) — has no gap: the profile is ok, not
+// device-partial.
+func TestDeviceProfileWithoutGapIsOK(t *testing.T) {
+	c, _, _, _ := buildDeps(t, true)
+	store := withReports(t, c)
+	c.noteIdentity("MTEC-TEST-001", "V1", "8.0K-25A-3P")
+	raw := map[string]any{"mode": 1, "grid_power": -500, "serial_no": "MTEC-TEST-001"}
+	c.noteValues(raw, processValues(c.deps.Catalog, raw, "en"))
+	rec := store.Begin(diagreport.KindDevice, diagreport.Begin{Subject: diag.Subject})
+	_, p := c.Onboarding().profile(rec)
+	rec.SetDevice(p)
+	rep := rec.Finish(nil)
+	if rep.Diagnosis.Code != diagreport.CodeOK || rep.Device.Coverage[diagreport.CoverageGeneric] != 0 {
+		t.Fatalf("diagnosis %s, coverage %v", rep.Diagnosis.Code, rep.Device.Coverage)
 	}
 }

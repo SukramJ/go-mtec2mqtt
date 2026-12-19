@@ -54,11 +54,12 @@ func (o *Onboarding) DeviceProfile(ctx context.Context, device string) (string, 
 
 // profile builds the profile and names the identifiers in rec. Every
 // Modbus register of the catalogue is a capability: curated when it is
-// polled and becomes a Home Assistant entity, generic when it is polled
-// and published on MQTT only, skipped when it is not polled or asks for a
+// polled (a Home Assistant entity, or MQTT only), skipped when it is not polled or asks for a
 // platform the builder does not emit, unknown when the inverter reported
-// a value its value items have no label for (value-unmapped). The
-// computed pseudo-registers are the bridge's, not the device's, and are
+// a value its value items have no label for (value-unmapped). A polled
+// register without Home Assistant hints is curated too: registers.yaml
+// publishes it on MQTT only on purpose (owner decision 2026-12-19), so it
+// is no gap of the mapping. The computed pseudo-registers are the bridge's, not the device's, and are
 // left out.
 func (o *Onboarding) profile(rec *diagreport.Recorder) (string, diagreport.DeviceProfile) {
 	c := o.c
@@ -109,13 +110,13 @@ func (o *Onboarding) capability(r *registers.Register, values, unmapped map[stri
 		cp.Mapping = string(r.Group) + "/" + key
 		cp.Reason = "value " + unmapped[key] + " has no entry in hass_value_items"
 	case !r.HasHassHints():
-		cp.Coverage, cp.Mapping = diagreport.CoverageGeneric, "mqtt "+string(r.Group)+"/"+key
+		cp.Coverage, cp.Mapping = diagreport.CoverageCurated, string(r.Group)+"/"+key+" (mqtt only)"
 	case platforms == nil:
 		cp.Coverage, cp.Reason = diagreport.CoverageSkipped, "hass_component_type "+r.HassComponentType+" is not a platform the builder emits"
 	default:
 		cp.Coverage, cp.Mapping = diagreport.CoverageCurated, string(r.Group)+"/"+key
 	}
-	if o.c.deps.HASS != nil && cp.Coverage != diagreport.CoverageSkipped && cp.Coverage != diagreport.CoverageGeneric {
+	if o.c.deps.HASS != nil && r.HasHassHints() && cp.Coverage != diagreport.CoverageSkipped {
 		for _, pl := range platforms {
 			cp.Entities = append(cp.Entities, diagreport.Entity{
 				Platform: string(pl), ObjectID: key, DeviceClass: r.HassDeviceClass,

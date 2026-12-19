@@ -446,8 +446,8 @@ names the unit id that answers (`modbus-unit-mismatch`).
 
 For an inverter with missing or wrong values, **Create device profile**
 lists every register of `registers.yaml` with its last value and what the
-bridge makes of it (curated: a Home Assistant entity; generic: MQTT only;
-skipped: not polled; unknown: a value its labels do not cover). A **learn
+bridge makes of it (curated: a Home Assistant entity, or MQTT only by
+design; skipped: not polled; unknown: a value its labels do not cover). A **learn
 recording** captures every value that changes at the polls while you act
 in the M-TEC app, with your notes. Both only read what the polls read and
 go into the *Device support* issue form.
