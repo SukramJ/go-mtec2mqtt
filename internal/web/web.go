@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/SukramJ/go-bridgeui"
+	"github.com/SukramJ/go-bridgeui/diagreport"
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/modbus"
 	"github.com/SukramJ/go-mtec2mqtt/internal/state"
@@ -37,6 +38,12 @@ type Config struct {
 	Language string
 	// Logger is optional; nil → slog.Default().
 	Logger *slog.Logger
+	// Reports is the diagnostics section's report store; nil hides the
+	// section.
+	Reports *diagreport.Store
+	// Onboarding is the diagnostics section's device actions (device
+	// profile, learn recording); nil hides them.
+	Onboarding bridgeui.Onboarding
 }
 
 // layout is the M-TEC page: the live groups, the day/total counters, and
@@ -73,6 +80,8 @@ func New(cfg Config, backend Backend) *bridgeui.Server {
 		Language:     cfg.Language,
 		Layout:       layout,
 		Translations: tr,
+		Reports:      cfg.Reports,
+		Onboarding:   cfg.Onboarding,
 	}, &adapter{b: backend})
 }
 

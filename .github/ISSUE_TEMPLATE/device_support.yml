@@ -1,0 +1,70 @@
+name: Device support
+description: An inverter or a register is not supported, or only partly — a value is missing, wrong or shown as unknown.
+labels: [device-support]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for inverters and registers the bridge does not map well yet. What helps most
+        is the **device profile** from the bridge's web UI: Diagnostics → "Create device profile" →
+        "Open issue". It lists every register of the catalogue with its last value and what the
+        bridge makes of it — the work list for the mapping —, including values the catalogue has
+        no label for.
+
+        A **learn recording** adds how the inverter behaves while you change something: Diagnostics
+        → "Start recording", then act in the M-TEC app or on the inverter and note each step
+        ("battery mode set to backup") and what the bridge cannot see. The bridge reads the
+        inverter only at each poll (REFRESH_NOW), so give each step until the next poll before the
+        next one. Stop it and paste its issue text below.
+
+        Both are recorded by the bridge itself, with the passwords, the inverter's address and its
+        serial number removed. They are raw data, not an analysis: please do not add AI-generated
+        analyses or proposed mappings; see
+        [AI_POLICY.md](https://github.com/SukramJ/go-mtec2mqtt/blob/main/AI_POLICY.md).
+  - type: input
+    id: model
+    validations:
+      required: true
+    attributes:
+      label: Inverter
+      placeholder: "e.g.: 8.0K-25A-3P, firmware V27.52.4.0-V3.4.5.6"
+      description: The inverter's model and firmware as the bridge's web UI or the M-TEC app shows them.
+  - type: textarea
+    id: problem
+    validations:
+      required: true
+    attributes:
+      label: What is missing or wrong
+      description: >-
+        In your own words: which value is missing or wrong, what you expected. If you know how the
+        M-TEC app shows it, say so.
+  - type: input
+    id: version
+    validations:
+      required: true
+    attributes:
+      label: go-mtec2mqtt version
+      placeholder: 4.3.0
+  - type: textarea
+    id: report
+    validations:
+      required: true
+    attributes:
+      label: Diagnostic report
+      placeholder: Paste the device profile's issue text here.
+      description: >-
+        The device profile from Diagnostics → "Create device profile" → "Open issue" (the text is
+        copied for you) or "Copy issue text", pasted unchanged.
+  - type: textarea
+    id: recording
+    attributes:
+      label: Learn recording (optional)
+      placeholder: Paste the recording's issue text here.
+      description: >-
+        A learn recording while you changed something, pasted unchanged. Note in it what you did
+        and what you observed.
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional information
+      description: Screenshots of the M-TEC app, anything else that helps.

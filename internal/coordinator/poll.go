@@ -129,6 +129,7 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 		}
 		log.Warn("coordinator.read_failed", slog.String("err", readErr.Error()))
 	}
+	c.pollStep(group, c.groupInterval(group), readErr)
 	// A read is the one place the inverter's reachability is observed, so
 	// `<name>/connected` and the device's `online` item follow it here.
 	c.updateUpstream(ctx)
@@ -139,6 +140,7 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 	processed := processValues(c.deps.Catalog, raw, c.deps.Cfg.Language)
 	pseudo, skipped := PseudoRegisters(string(group), processed, now)
 	maps.Copy(processed, pseudo)
+	c.noteValues(raw, processed)
 	if len(skipped) > 0 {
 		// A partial read (cluster timeout / reconnect window) leaves one of
 		// the formula inputs out; publishing the derived value anyway would
@@ -192,6 +194,9 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 		}
 		published++
 	}
+	if c.unmappedSeenAny() {
+		c.reportUnmapped()
+	}
 	// written is reported beside count because the gap between them is the
 	// measurable effect of the dedup gate: a steady-state group should
 	// show written=0, and an operator should be able to see that.
@@ -237,4 +242,29 @@ func (c *Coordinator) noteUnmapped(log *slog.Logger, reg *registers.Register, ra
 		slog.String("raw", fmt.Sprint(raw)),
 		slog.String("unmapped", unmapped),
 		slog.String("published", fmt.Sprint(wire)))
+}
+
+// groupInterval is a group's poll cadence, for the reports.
+func (c *Coordinator) groupInterval(group registers.Group) time.Duration {
+	cfg := c.deps.Cfg
+	switch group {
+	case registers.GroupConfig:
+		return cfg.RefreshConfigDuration()
+	case registers.GroupDay:
+		return cfg.RefreshDayDuration()
+	case registers.GroupTotal:
+		return cfg.RefreshTotalDuration()
+	case registers.GroupStatic:
+		return cfg.RefreshStaticDuration()
+	default:
+		return cfg.RefreshNowDuration()
+	}
+}
+
+// unmappedSeenAny reports whether a value the catalogue has no label
+// for was seen.
+func (c *Coordinator) unmappedSeenAny() bool {
+	c.unmappedMu.Lock()
+	defer c.unmappedMu.Unlock()
+	return len(c.unmappedSeen) > 0
 }
