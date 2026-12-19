@@ -120,6 +120,21 @@ Before 1.10.0 the first one upgraded could retract the other's entire set of
 per-entity configs; 1.10.0 scopes that judgement to each instance's own
 inverter serial.
 
+## Diagnostic reports
+
+The panel's **Diagnostics** section lists a report for every start, every
+run of failed polls or reconnects and every refused or failed write — with
+the debug log of exactly that operation, whether or not debug logging is
+on, the Modbus requests (never a value written), and a diagnosis with what
+to try. When the inverter does not answer under `modbus_slave`, the start
+report names the unit id that does (unit-id probe). "Open issue" opens the
+bug form prefilled and copies the report; with it, the debug log and the
+register values are not needed. For a missing or wrong value, "Create
+device profile" and a learn recording go into the *Device support* form.
+The passwords are never in a report; the public variant hashes the
+inverter's address and serial number and the broker. The newest 20 reports
+per kind are kept in `/data/diagreports`.
+
 ## TLS / secure MQTT
 
 The add-on speaks TLS to the broker (MQTT 5.0 by default):

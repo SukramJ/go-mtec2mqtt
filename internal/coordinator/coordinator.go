@@ -33,7 +33,10 @@ import (
 	hagomqtt "sukramj.dev/go-hamqtt/publisher/gomqtt"
 	"sukramj.dev/go-mqtt"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
+
 	"github.com/SukramJ/go-mtec2mqtt/internal/config"
+	"github.com/SukramJ/go-mtec2mqtt/internal/diag"
 	"github.com/SukramJ/go-mtec2mqtt/internal/hass"
 	"github.com/SukramJ/go-mtec2mqtt/internal/modbus"
 	"github.com/SukramJ/go-mtec2mqtt/internal/registers"
@@ -163,6 +166,23 @@ type Deps struct {
 	// command router. Optional: nil publishes no info and routes no
 	// maintenance command.
 	Instance *publisher.Instance
+
+	// Reports receives the diagnostic reports of the Modbus link, the
+	// polls and the commands; nil records none.
+	Reports *diagreport.Store
+	// Startup is the start report: the coordinator adds the Modbus
+	// connect and the STATIC read and finishes it. Nil records nothing.
+	Startup *diag.Startup
+	// Traffic is the Modbus client's request log, for the reports'
+	// messages. Optional.
+	Traffic *diag.Traffic
+	// Identifiers are the configuration's identifying values (the
+	// inverter's address, the broker, the accounts) every report names
+	// for its public variant.
+	Identifiers []string
+	// Probe runs the unit-id probe when the STATIC read finds no answer
+	// under MODBUS_SLAVE; nil runs none. See [Coordinator.unitProbe].
+	Probe func(context.Context) diagreport.Finding
 }
 
 // StateQoS is the delivery guarantee of every state publish this daemon
@@ -316,6 +336,9 @@ type Coordinator struct {
 
 	// evcc is the battery mode commanded through the evcc profile.
 	evcc evccState
+
+	// diag is the coordinator's part of the diagnostic reports (diag.go).
+	diag diagState
 }
 
 // writeReq is one HA → device command pending dispatch.
@@ -378,6 +401,7 @@ func New(d Deps) *Coordinator {
 		lastActive:      make(map[string]float64),
 	}
 	c.haRuntime.Store(runtime)
+	c.initDiag()
 	// The router subscribes and dispatches; it never publishes, so it goes
 	// straight to the client rather than through whatever breaker the
 	// composition root put in front of the publish half. Breaking the
@@ -473,8 +497,8 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		// A register asking for a platform the builder cannot emit would
 		// otherwise be polled and published with no entity ever appearing
 		// and nothing in the log to say why.
-		for _, diag := range c.deps.HASS.Diagnostics() {
-			c.deps.Logger.Warn("coordinator.discovery_diag", slog.String("note", diag))
+		for _, note := range c.deps.HASS.Diagnostics() {
+			c.deps.Logger.Warn("coordinator.discovery_diag", slog.String("note", note))
 		}
 		c.buildBundle()
 		c.publishDiscovery(ctx)
@@ -709,10 +733,11 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 	}
 	value, err := c.setValue(mqttKey, v)
 	if err != nil {
-		c.deps.Logger.Warn("coordinator.set_rejected",
+		c.deps.Logger.Warn(diag.EventSetRejected,
 			slog.String("topic", cmd.Topic),
 			slog.String("payload", string(cmd.Payload)),
 			slog.String("err", err.Error()))
+		c.reportRefusal(cmd.Topic, string(cmd.Payload), diag.EventSetRejected, err.Error())
 		return
 	}
 	// Errors are already logged by enqueueWrite; the MQTT path has no
@@ -812,7 +837,8 @@ func (c *Coordinator) enqueueWrite(req writeReq) error {
 		default:
 		}
 	}
-	log.Warn("coordinator.write_queue_full", slog.String("mqtt_key", req.mqttKey))
+	log.Warn(diag.EventWriteQueueFull, slog.String("mqtt_key", req.mqttKey))
+	c.reportRefusal(req.topic, req.payload, diag.EventWriteQueueFull, "queue full")
 	return ErrWriteQueueFull
 }
 
@@ -834,30 +860,59 @@ func (c *Coordinator) waitForHASSBirth(ctx context.Context) {
 // boot-time connect gets the same resilience so an inverter gateway
 // that is still rejoining the network (e.g. power-outage recovery)
 // doesn't kill the daemon. Cancellation returns ctx.Err().
+//
+// Each attempt is a diagnostic step: the first failure ends the start
+// report (modbus-unreachable), later ones are connection attempts.
 func (c *Coordinator) connectModbus(ctx context.Context) error {
-	return c.retryWithBackoff(ctx, "coordinator.modbus_connect_retry", c.deps.Modbus.Connect)
+	return c.retryWithBackoff(ctx, "coordinator.modbus_connect_retry", func(ctx context.Context) error {
+		start := c.deps.Now()
+		err := c.deps.Modbus.Connect(ctx)
+		c.linkStep(ctx, diag.StepConnect, start, err)
+		return err
+	})
 }
 
 // waitForStatic blocks until the STATIC group yields a usable serial
 // number or the context is cancelled. It retries indefinitely, with a
 // fixed wait between attempts.
+//
+// A failed read that poisoned the connection (a timeout, a unit-id
+// mismatch) is reconnected before the next attempt: the watchdog that
+// does this later is not running yet, and without it every retry failed
+// with ErrNotConnected. The first failure the unit-id probe can explain
+// runs it (once per process) and its finding goes into the report.
 func (c *Coordinator) waitForStatic(ctx context.Context) error {
 	log := c.deps.Logger
-	const retry = 10 * time.Second
 	for {
+		start := c.deps.Now()
 		err := c.tryInitFromStatic(ctx)
 		if err == nil {
+			c.linkStep(ctx, diag.StepStatic, start, nil)
+			c.finishStartup()
 			return nil
 		}
+		if endedByCaller(ctx, err) {
+			return ctx.Err()
+		}
+		c.linkStep(ctx, diag.StepStatic, start, err, c.unitProbe(ctx, err)...)
 		log.Warn("coordinator.static_init_retry",
 			slog.String("err", err.Error()))
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(retry):
+		case <-time.After(staticRetry):
+		}
+		if !c.deps.Modbus.IsConnected() {
+			if err := c.deps.Modbus.Connect(ctx); err != nil && !endedByCaller(ctx, err) {
+				log.Warn("coordinator.modbus_reconnect_failed", slog.String("err", err.Error()))
+			}
 		}
 	}
 }
+
+// staticRetry is the wait between two STATIC reads at start. A var, so
+// tests can shorten it.
+var staticRetry = 10 * time.Second
 
 // tryInitFromStatic does one STATIC read and pulls the serial number,
 // firmware version and equipment info out. Returns an error when any
@@ -874,18 +929,19 @@ func (c *Coordinator) tryInitFromStatic(ctx context.Context) error {
 	firmware, _ := processed["firmware_version"].(string)
 	equip, _ := processed["equipment_info"].(string)
 	if serial == "" {
-		return fmt.Errorf("coordinator: STATIC read missing serial_no")
+		return fmt.Errorf("coordinator: STATIC read missing serial_no: %w", diag.ErrIdentity)
 	}
 	// The serial becomes a level of every MQTT topic; a corrupt read
 	// (or a wrong device answering on the M-TEC register map) with a
 	// '/', wildcard or control character in it would poison the topic
 	// tree for the process lifetime. Reject it so the caller retries.
 	if !isTopicSafe(serial) {
-		return fmt.Errorf("coordinator: STATIC serial_no %q is not usable as an MQTT topic level", serial)
+		return fmt.Errorf("coordinator: STATIC serial_no %q is not usable as an MQTT topic level: %w", serial, diag.ErrIdentity)
 	}
 	c.serialNo = serial
 	c.firmware = firmware
 	c.equipmentInfo = equip
+	c.noteIdentity(serial, firmware, equip)
 	topicBase := c.deps.Cfg.MQTTTopic + "/" + serial
 	c.topicBase.Store(topicParts{root: c.deps.Cfg.MQTTTopic, serial: serial})
 	if c.deps.Store != nil {
@@ -1103,10 +1159,13 @@ func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
 		}
 		c.updateUpstream(ctx)
 		c.deps.Logger.Warn("coordinator.modbus_reconnect")
-		if err := c.deps.Modbus.Connect(ctx); err != nil {
-			if endedByCaller(ctx, err) {
-				return nil
-			}
+		start := c.deps.Now()
+		err := c.deps.Modbus.Connect(ctx)
+		if err != nil && endedByCaller(ctx, err) {
+			return nil
+		}
+		c.linkStep(ctx, diag.StepReconnect, start, err)
+		if err != nil {
 			c.deps.Logger.Warn("coordinator.modbus_reconnect_failed",
 				slog.String("err", err.Error()))
 		}
@@ -1151,6 +1210,7 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 					attrs = append(attrs, slog.String("topic", req.topic), slog.String("payload", req.payload))
 				}
 				log.Warn("coordinator.write_failed", attrs...)
+				c.reportCommand(ctx, req, err)
 				continue
 			}
 			log.Info("coordinator.write_ok",

@@ -121,6 +121,10 @@ MTEC_LANGUAGE="$(bashio::config 'language')"
 MTEC_DEBUG="$(bashio::config 'debug')"
 export MTEC_LANGUAGE MTEC_DEBUG
 
+# The diagnostic reports (web UI → Diagnostics) live on the add-on's /data
+# volume, so they survive a restart.
+export MTEC_DATA_DIR="/data"
+
 # --- Diagnostic web UI / Ingress ---
 # Bind to all interfaces on 8080 so the Supervisor's Ingress proxy can reach
 # the UI (the daemon's 127.0.0.1 default is unreachable from the proxy). The

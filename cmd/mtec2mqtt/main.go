@@ -18,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net"
 	"net/http"
@@ -27,9 +28,11 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	"golang.org/x/sync/errgroup"
 
 	"sukramj.dev/go-hamqtt/discovery"
@@ -39,6 +42,7 @@ import (
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/config"
 	"github.com/SukramJ/go-mtec2mqtt/internal/coordinator"
+	"github.com/SukramJ/go-mtec2mqtt/internal/diag"
 	"github.com/SukramJ/go-mtec2mqtt/internal/hass"
 	"github.com/SukramJ/go-mtec2mqtt/internal/modbus"
 	"github.com/SukramJ/go-mtec2mqtt/internal/registers"
@@ -72,13 +76,21 @@ func main() {
 
 	// One level variable behind the one handler, so DEBUG and the
 	// mqtt-smarthome `maintenance/set/loglevel` command move the level the
-	// daemon actually logs at rather than building a second logger.
+	// daemon actually logs at rather than building a second logger. It
+	// governs the console only: the capture keeps every debug record for
+	// the diagnostic reports, whatever the level. The redactor masks
+	// attributes keyed like secrets and every known secret value (the
+	// passwords) — on the console and in the reports alike.
 	level := &slog.LevelVar{}
-	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
+	redactor := diagreport.NewRedactor()
+	redactor.AddSecretKey(diag.SecretKeys...)
+	console := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level, ReplaceAttr: redactAttr(redactor)})
+	capture := diagreport.NewCapture(console, diagreport.CaptureOptions{Redactor: redactor})
+	logger := slog.New(capture)
 	slog.SetDefault(logger)
 	logger.Info("mtec2mqtt.boot", slog.String("build", version.String()))
 
-	if err := run(*configPath, *registersPath, logger, level); fatalErr(err) {
+	if err := run(*configPath, *registersPath, logger, level, capture); fatalErr(err) {
 		logger.Error("mtec2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -96,12 +108,43 @@ func fatalErr(err error) bool {
 
 // run is the testable entry point: returns a non-nil error on any
 // startup or runtime failure, nil on clean shutdown.
-func run(configPath, registersPath string, logger *slog.Logger, level *slog.LevelVar) error {
+//
+// It keeps diagnostic reports: one for the start, whose steps are the
+// config, the broker's TLS, the register catalogue, the broker, the
+// Modbus connect and the STATIC read (the last two the coordinator's),
+// and those the coordinator cuts later. capture nil (tests) keeps none.
+func run(configPath, registersPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+	var cfgRef atomic.Pointer[config.Config]
+	var catalogSize atomic.Int64
+	traffic := &diag.Traffic{}
+	var reports *diagreport.Store
+	if capture != nil {
+		reports = openReports(logger, capture, &cfgRef, func() int { return int(catalogSize.Load()) })
+	}
+	startup := diag.NewStartup(beginStartup(reports), traffic)
+	// A start report still open when run returns never reached the STATIC
+	// read: the run was stopped (its error, or a cancellation).
+	defer func() {
+		if err == nil {
+			startup.Finish(context.Canceled)
+			return
+		}
+		startup.Finish(err)
+	}()
+
 	// --- config ---
+	step := startup.Recorder().Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger)
+	step.End(err)
 	if err != nil {
 		return err
 	}
+	cfgRef.Store(cfg)
+	if capture != nil {
+		capture.Redactor().AddSecret(diag.Secrets(cfg)...)
+	}
+	ids := diag.Identifiers(cfg)
+	startup.Recorder().Identify("config", ids...)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -117,7 +160,9 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// set (tls.Client does not infer it from the dialed address), and
 	// verification is only disabled when the operator explicitly set
 	// MQTT_TLS_INSECURE — never by default.
+	step = startup.Recorder().Step(diag.StepMQTTTLS)
 	tlsConfig, err := cfg.MQTTTLSConfig()
+	step.End(err)
 	if err != nil {
 		return err
 	}
@@ -141,10 +186,17 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	}
 
 	// --- registers ---
+	step = startup.Recorder().Step(diag.StepCatalog)
 	catalog, err := loadCatalog(registersPath, logger)
+	step.End(err)
 	if err != nil {
 		return err
 	}
+	catalogSize.Store(int64(len(catalog.All)))
+
+	// The inverter's records name it, so its reports find them: the
+	// coordinator and the Modbus client log under one subject.
+	inverterLog := logger.With(slog.String("subject", diag.Subject))
 
 	// --- ctx wired to SIGINT/SIGTERM so the daemon shuts down on a
 	//     normal stop signal without leaving the inverter holding
@@ -163,7 +215,10 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		Port:    cfg.ModbusPort,
 		UnitID:  cfg.ModbusSlave,
 		Timeout: cfg.ModbusTimeoutDuration(),
-		Logger:  logger,
+		Logger:  inverterLog,
+		// Every request's head (function, unit id, register range,
+		// result, duration; never a value) for the reports' messages.
+		Observer: traffic.Observe,
 	})
 	reader := modbus.NewReader(modbusClient, catalog)
 
@@ -337,7 +392,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		// publish-side broker brownout.
 		MQTT:         mqtt.SplitClient(breaker, mqttClient),
 		HASS:         hassDiscovery,
-		Logger:       logger,
+		Logger:       inverterLog,
 		Store:        store,
 		Virtual:      virtualSwitches,
 		NewHARuntime: newHARuntime,
@@ -349,6 +404,11 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		// than by the publish that follows it.
 		BrokerMaxPacketSize: maxPacket,
 		PublishSize:         publishSize,
+		Reports:             reports,
+		Startup:             startup,
+		Traffic:             traffic,
+		Identifiers:         ids,
+		Probe:               unitProbe(cfg, catalog),
 	})
 
 	// Registered before Start so the first connect announces too. The
@@ -358,9 +418,12 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	mqttLifecycle.OnConnect(func(hookCtx context.Context) {
 		c.PublishOnline(hookCtx)
 	})
-	if err := startMQTT(ctx, mqttLifecycle, time.Second, 30*time.Second, logger); err != nil {
+	step = startup.Recorder().Step(diag.StepMQTT)
+	if err := startMQTT(ctx, mqttLifecycle, time.Second, 30*time.Second, logger, startup.Finish); err != nil {
+		step.End(err)
 		return fmt.Errorf("mtec2mqtt: mqtt start: %w", err)
 	}
+	step.End(nil)
 	defer func() {
 		// Graceful disconnect — bounded so a hung broker can't block
 		// shutdown for more than a few seconds. A clean DISCONNECT
@@ -384,13 +447,18 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// Run the coordinator and the web server together; either returning
 	// (a fatal coordinator error or a web bind failure) cancels the other
 	// via the shared context.
-	webSrv := web.New(web.Config{
+	webCfg := web.Config{
 		Bind:     cfg.WebBind,
 		User:     cfg.WebUser,
 		Password: cfg.WebPassword,
 		Language: cfg.Language,
 		Logger:   logger,
-	}, c)
+		Reports:  reports,
+	}
+	if reports != nil {
+		webCfg.Onboarding = c.Onboarding()
+	}
+	webSrv := web.New(webCfg, c)
 
 	g, gctx := errgroup.WithContext(ctx)
 	g.Go(func() error { return c.Run(gctx) })
@@ -453,7 +521,11 @@ type mqttStarter interface {
 // broker that is still booting (power-outage recovery: mosquitto and
 // this daemon starting simultaneously) must be retried here instead
 // of being treated like a fatal configuration error.
-func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Duration, logger *slog.Logger) error {
+//
+// The first failure is handed to failed (nil: none): it ends the start
+// report, whose MQTT step then names the broker's error, while the retry
+// goes on.
+func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Duration, logger *slog.Logger, failed func(error)) error {
 	for {
 		err := lc.Start(ctx)
 		if err == nil {
@@ -461,6 +533,10 @@ func startMQTT(ctx context.Context, lc mqttStarter, backoff, maxBackoff time.Dur
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
+		}
+		if failed != nil {
+			failed(fmt.Errorf("mtec2mqtt: mqtt start: %w", err))
+			failed = nil
 		}
 		logger.Warn("mtec2mqtt.mqtt_start_retry",
 			slog.String("err", err.Error()),
@@ -559,14 +635,17 @@ func loadCatalog(explicit string, logger *slog.Logger) (*registers.Map, error) {
 		path = locateRegisters()
 	}
 	if path == "" {
-		return nil, fmt.Errorf("mtec2mqtt: no %s found (place next to the binary or pass --registers)",
-			registersFilename)
+		return nil, fmt.Errorf("mtec2mqtt: no %s found (place next to the binary or pass --registers): %w",
+			registersFilename, diag.ErrCatalogMissing)
 	}
-	m, diag, err := registers.Load(path)
+	m, notes, err := registers.Load(path)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
+		return nil, fmt.Errorf("%w: %w", err, diag.ErrCatalogMissing)
+	}
 	if err != nil {
 		return nil, err
 	}
-	for _, d := range diag {
+	for _, d := range notes {
 		logger.Warn("mtec2mqtt.catalog_diag", slog.String("note", d))
 	}
 	logger.Info("mtec2mqtt.catalog_loaded",
@@ -671,4 +750,77 @@ func newMQTTLifecycle(client mqtt.Connector, breaker *mqtt.Breaker) *mqtt.Lifecy
 	lc := mqtt.NewLifecycle(mqtt.DefaultLifecycle(), client)
 	lc.OnConnect(func(context.Context) { breaker.Reset() })
 	return lc
+}
+
+// beginStartup opens the start report; without a store it is nil, and a
+// nil recorder records nothing.
+func beginStartup(reports *diagreport.Store) *diagreport.Recorder {
+	if reports == nil {
+		return nil
+	}
+	return reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
+}
+
+// unitProbe is the coordinator's unit-id probe: it reads the serial
+// number register, the one every Energybutler answers, under
+// MODBUS_SLAVE and the common unit ids (diag.ProbeUnits).
+func unitProbe(cfg *config.Config, catalog *registers.Map) func(context.Context) diagreport.Finding {
+	reg := catalog.FindByMQTT("serial_no")
+	if reg == nil || !reg.IsModbus() {
+		return nil
+	}
+	count := max(reg.Length, 1)
+	return func(ctx context.Context) diagreport.Finding {
+		return diag.Probe{
+			Host: cfg.ModbusIP, Port: cfg.ModbusPort, Configured: cfg.ModbusSlave,
+			Timeout: cfg.ModbusTimeoutDuration(), Address: reg.Address, Count: uint16(count), //nolint:gosec // a register's length is a few words
+		}.Run(ctx)
+	}
+}
+
+// openReports opens the diagnostic report store in diag.Dir; a directory
+// that cannot be created is no reason not to run: the reports then stay in
+// memory.
+func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], catalogSize func() int) *diagreport.Store {
+	opts := diagreport.Options{
+		Dir:         diag.Dir(os.Getenv),
+		Bridge:      diag.Bridge(),
+		Capture:     capture,
+		Catalog:     diag.Catalog(),
+		Classifiers: []diagreport.Classifier{diag.Classify},
+		Describe:    diag.Describe,
+		Environment: diag.Environment(cfg.Load, catalogSize),
+		Logger:      logger,
+	}
+	reports, err := diagreport.Open(opts)
+	if err == nil {
+		return reports
+	}
+	logger.Warn("diagreport.open", slog.String("err", err.Error()),
+		slog.String("note", "diagnostic reports are kept in memory only"))
+	opts.Dir = ""
+	reports, err = diagreport.Open(opts)
+	if err != nil {
+		// Open fails only on its directory; without one it cannot.
+		panic("diagreport: " + err.Error())
+	}
+	return reports
+}
+
+// redactAttr masks a log attribute keyed like a secret and every known
+// secret value in a string attribute, for the console.
+func redactAttr(r *diagreport.Redactor) func([]string, slog.Attr) slog.Attr {
+	return func(_ []string, a slog.Attr) slog.Attr {
+		if r.SecretKey(a.Key) {
+			return slog.String(a.Key, diagreport.Redacted)
+		}
+		if a.Value.Kind() == slog.KindString {
+			if s := a.Value.String(); s != "" {
+				if red := r.Text(s); red != s {
+					return slog.String(a.Key, red)
+				}
+			}
+		}
+		return a
+	}
 }
