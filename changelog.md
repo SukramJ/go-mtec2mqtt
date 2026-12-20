@@ -1,3 +1,27 @@
+# Unreleased
+
+## Fixed
+
+- **evcc snippet works with current evcc** (tested against 0.321):
+  `docs/evcc.md` now declares `batterymodes: ["normal", "holddischarge",
+  "charge"]` on the battery meter. evcc 0.316 and later cannot ask an MQTT
+  setter which modes it supports and refused the snippet's `batterymode`
+  with "battery mode: no supported modes, add batteryModes". A docs test
+  keeps the list equal to the modes the bridge accepts.
+
+## Changed
+
+- **evcc battery mode `holddischarge`**: `battery/batterymode` publishes
+  `holddischarge` instead of `hold`, evcc's name since 0.320. The command
+  still accepts `hold` (and `1`/`2`/`3`).
+
+## Added
+
+- **evcc `battery/minsoc`**: the on-grid battery end SOC (register 52503,
+  `on_grid_soc_limit`) as the battery meter's `minsoc`, as in evcc's own
+  `solinteg-gen3` template. The snippet also shows `capacity`, which evcc
+  needs to plan with the battery and the inverter has no register for.
+
 # Version 4.4.0 (2026-12-20)
 
 ## Added

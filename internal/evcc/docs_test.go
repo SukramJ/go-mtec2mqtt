@@ -89,6 +89,7 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 		if m["type"] != "custom" {
 			t.Errorf("meter %v is not type custom", m["name"])
 		}
+		checkBatteryModes(t, m)
 		for field, v := range m {
 			walk(field, v)
 		}
@@ -112,5 +113,40 @@ func TestDocsSnippetMatchesTheProfile(t *testing.T) {
 	}
 	if !slices.Equal(written, wantWritten) {
 		t.Errorf("snippet writes %v, want every command %v", written, wantWritten)
+	}
+}
+
+// checkBatteryModes asserts that a meter with a batterymode setter also
+// declares its batterymodes: evcc (since 0.316) cannot ask an MQTT
+// setter which modes it supports and refuses the meter without the list.
+// The list must be exactly the modes [ParseMode] accepts, in evcc's
+// names, so evcc never sends one the bridge refuses.
+func checkBatteryModes(t *testing.T, m map[string]any) {
+	t.Helper()
+	if _, ok := m["batterymode"]; !ok {
+		if _, ok := m["batterymodes"]; ok {
+			t.Errorf("meter %v declares batterymodes without batterymode", m["name"])
+		}
+		return
+	}
+	list, ok := m["batterymodes"].([]any)
+	if !ok {
+		t.Errorf("meter %v has batterymode but no batterymodes list", m["name"])
+		return
+	}
+	var got []string
+	for _, v := range list {
+		s, _ := v.(string)
+		if _, err := ParseMode(s); err != nil {
+			t.Errorf("meter %v declares batterymode %q the bridge refuses", m["name"], v)
+		}
+		got = append(got, s)
+	}
+	want := make([]string, 0, len(Modes()))
+	for _, mode := range Modes() {
+		want = append(want, string(mode))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("meter %v declares batterymodes %v, want %v", m["name"], got, want)
 	}
 }

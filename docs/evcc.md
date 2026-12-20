@@ -9,7 +9,7 @@ controls the battery over MQTT, while the bridge stays the inverter's only
 Modbus client.
 
 Enable it with `EVCC_ENABLE: true` (env `MTEC_EVCC_ENABLE`, add-on option
-`evcc_enable`).
+`evcc_enable`). The snippet below is checked against evcc 0.321.
 
 ## Topics
 
@@ -32,18 +32,26 @@ every status value with `jq: .val`.
 | `pv/energy` | kWh | `pv_total` | produced |
 | `battery/power` | W | `battery` | positive while discharging |
 | `battery/soc` | % | `battery_soc` | state of charge |
+| `battery/minsoc` | % | `on_grid_soc_limit` | the on-grid battery end SOC (register 52503), the lowest charge the inverter discharges to |
 | `battery/energy` | kWh | `battery_discharge_total` | discharged |
 | `battery/returnenergy` | kWh | `battery_charge_total` | charged |
-| `battery/batterymode` | — | — | `normal`, `hold` or `charge`, as last commanded |
+| `battery/batterymode` | — | — | `normal`, `holddischarge` or `charge`, as last commanded |
 
 Each value is published with the read of its source register: power and
 state of charge every `REFRESH_NOW` (10 s), the phase powers in the
-secondary rotation, the energy counters every `REFRESH_TOTAL` (300 s). Like
+secondary rotation, the minimum SOC every `REFRESH_CONFIG` (30 s), the
+energy counters every `REFRESH_TOTAL` (300 s). Like
 every status item, a value is written only when it changes.
 
 | Command key | Payload | Effect |
 | --- | --- | --- |
-| `battery/batterymode` | `1`/`normal`, `2`/`hold`, `3`/`charge` | `hold` switches the inverter to *Economic mode* (no discharge), `charge` to *UPS mode* (charges from the grid); `normal` restores the operation mode the inverter had before |
+| `battery/batterymode` | `1`/`normal`, `2`/`holddischarge`, `3`/`charge` | `holddischarge` switches the inverter to *Economic mode* (no discharge), `charge` to *UPS mode* (charges from the grid); `normal` restores the operation mode the inverter had before |
+
+`hold`, evcc's name for `holddischarge` before 0.320, is still accepted.
+evcc's `holdcharge` (4) and `discharge` (5) have no inverter mode and are
+refused; the snippet's `batterymodes` tells evcc so. evcc (since 0.316)
+cannot ask an MQTT setter which modes it supports and refuses a
+`batterymode` without that list.
 
 The mapping is the one evcc's own `solinteg-gen3` template (which covers the
 Energybutler GEN3) uses. The bridge reads the operation mode before every
@@ -53,7 +61,7 @@ battery is held or charging, `normal` has nothing to restore and leaves the
 operation mode as it is — set it back in Home Assistant (`mode`) then.
 
 `EVCC_BATTERYMODE_TIMEOUT` (seconds, default `0` = off; add-on option
-`evcc_batterymode_timeout`) returns the battery to normal when `hold` or
+`evcc_batterymode_timeout`) returns the battery to normal when `holddischarge` or
 `charge` has not been re-sent for that long, so an evcc that stopped never
 leaves the battery locked. evcc sends a battery mode only when it changes;
 the `watchdog` in the snippet below repeats it every half `timeout`. Set
@@ -67,7 +75,9 @@ an MQTT client.
 ## evcc.yaml
 
 Replace `MTEC0123456789` with your inverter serial and `mtec` with your
-`MQTT_TOPIC` if you changed it.
+`MQTT_TOPIC` if you changed it, and set `capacity` to your battery's usable
+capacity in kWh — the inverter has no register for it, and evcc needs it
+to plan with the battery.
 
 ```yaml
 mqtt:
@@ -119,6 +129,11 @@ meters:
       source: mqtt
       topic: mtec/status/MTEC0123456789/evcc/battery/soc
       jq: .val
+    minsoc:
+      source: mqtt
+      topic: mtec/status/MTEC0123456789/evcc/battery/minsoc
+      jq: .val
+    capacity: 10.0 # kWh, your battery's usable capacity
     energy:
       source: mqtt
       topic: mtec/status/MTEC0123456789/evcc/battery/energy
@@ -134,6 +149,7 @@ meters:
       set:
         source: mqtt
         topic: mtec/set/MTEC0123456789/evcc/battery/batterymode
+    batterymodes: ["normal", "holddischarge", "charge"]
 
 site:
   title: Home
@@ -145,7 +161,9 @@ site:
       - battery
 ```
 
-Leave out `batterymode` if evcc should only read the battery.
+Leave out `batterymode` and `batterymodes` if evcc should only read the
+battery. `minsoc` is the limit the inverter applies only while its on-grid
+SOC limit switch (`on_grid_soc_switch`) is on; leave it out otherwise.
 
 ## Freshness and failure
 

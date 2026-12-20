@@ -206,7 +206,7 @@ func TestEVCCBatteryModeSkipsModeAlreadySet(t *testing.T) {
 	defer stop()
 	mqttStub.deliver("MTEC/set/MTEC-TEST-001/evcc/battery/batterymode", []byte("2"))
 	waitFor(t, "hold status", func() bool {
-		return hasStatus(mqttStub.snapshotPublishes(), evccBase+"battery/batterymode", "hold")
+		return hasStatus(mqttStub.snapshotPublishes(), evccBase+"battery/batterymode", "holddischarge")
 	})
 	mqttStub.deliver("MTEC/set/MTEC-TEST-001/evcc/battery/batterymode", []byte("1"))
 	time.Sleep(100 * time.Millisecond)

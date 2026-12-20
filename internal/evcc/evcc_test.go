@@ -25,6 +25,7 @@ func TestDeriveSigns(t *testing.T) {
 		"pv_total":                9876.5,
 		"battery_charge_total":    111.1,
 		"battery_discharge_total": 99.9,
+		"on_grid_soc_limit":       10.0,
 		"inverter":                int64(3000), // not part of the profile
 	})
 	want := map[Item]float64{
@@ -39,6 +40,7 @@ func TestDeriveSigns(t *testing.T) {
 		{RolePV, KeyEnergy}:            9876.5,
 		{RoleBattery, KeyReturnEnergy}: 111.1,
 		{RoleBattery, KeyEnergy}:       99.9,
+		{RoleBattery, KeyMinSoC}:       10,
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d items %v, want %d", len(got), got, len(want))
@@ -66,7 +68,7 @@ func TestParseMode(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]Mode{
 		"1": ModeNormal, "2": ModeHold, "3": ModeCharge,
-		"normal": ModeNormal, "Hold\n": ModeHold, "CHARGE": ModeCharge,
+		"normal": ModeNormal, "Hold\n": ModeHold, "holddischarge": ModeHold, "CHARGE": ModeCharge,
 	} {
 		if got, err := ParseMode(in); err != nil || got != want {
 			t.Errorf("ParseMode(%q) = %q, %v; want %q", in, got, err, want)
