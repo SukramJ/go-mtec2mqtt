@@ -1,3 +1,65 @@
+# Version 4.4.0 (2026-12-20)
+
+## Added
+
+- **"Open issue" prefills more** (go-bridgeui v0.7.0): besides the title
+  and the report, the issue form gets the bridge's version, the
+  installation (bug report) and the model (device support).
+- **Reports over MQTT** (go-hamqtt v0.45.0, go-bridgeui v0.6.0):
+  `<name>/maintenance/set/report` (any payload) cuts the inverter's device
+  profile without the web UI, and `<name>/maintenance/report` carries the
+  retained head of the newest report (code, who acts, summary) for a Home
+  Assistant notification. Both follow `MQTT_MAINTENANCE`.
+- **Diagnostic reports** (go-bridgeui `diagreport`). Every start (config,
+  `registers.yaml`, broker, Modbus connect, STATIC read), every run of
+  failed polls of a register group or of failed reconnects, and every
+  refused or failed write leaves a report: steps with typed errors (the
+  Modbus exception, the broker's reason code), the Modbus requests at
+  header level through go-modbus's new observer (function, unit id,
+  register range, result, duration — never a register value), the
+  register read back after a failed write, and the debug log of exactly
+  that operation, whatever `DEBUG` says. A diagnosis reads it into a
+  stable code with who acts and what to try (15 M-TEC codes, e.g.
+  `modbus-unit-mismatch`, `modbus-timeout`,
+  `modbus-exception-illegal-address`, `register-catalog-missing`,
+  `write-refused`; README *Diagnostic reports*). The web UI's new
+  **Diagnostics** section lists them, downloads both variants and opens
+  the issue form prefilled. The passwords are in no variant — and are now
+  masked on the console log too; the public variant hashes `MODBUS_IP`,
+  the broker and the inverter's serial number. Kept: the newest 20 per
+  kind in `$MTEC_DATA_DIR/diagreports` (add-on `/data/diagreports`), else
+  the XDG state directory.
+- **Unit-id probe** (#68): when the first STATIC read times out or the
+  answer carries another unit id, the bridge closes its connection and
+  reads the serial-number register once under `MODBUS_SLAVE`, 247, 252,
+  255 and 1, one short connection at a time; the report names the unit
+  id that answers.
+- **Device profile and learn recording** for the inverter: every register
+  of `registers.yaml` with its last value and what the bridge makes of it
+  (MQTT-only registers count as curated; values the catalogue has no label for are listed as unknown; the first
+  one cuts a profile on its own, code `value-unmapped`), and a recording of
+  every value that changes at the polls while you act, with your notes.
+  New issue form *Device support* (`device_support.yml`, also in German).
+- Bug report form: a *Diagnostic report* field; with the pasted report the
+  debug log and the register values are not needed (AI_POLICY.md updated).
+
+## Fixed
+
+- A STATIC read at start that timed out left the Modbus connection closed,
+  and every further attempt failed with "not connected" until a restart:
+  the watchdog that reconnects starts only after the STATIC read. The
+  start now reconnects before the next attempt.
+
+## Changed
+
+- Dependency: `github.com/SukramJ/go-bridgeui` 0.7.0 (was 0.4.1).
+- Dependency: `sukramj.dev/go-hamqtt` 0.45.0 (was 0.44.0).
+- Dependency: `sukramj.dev/go-modbus` 0.4.0 (was 0.3.1).
+- The coordinator's and the Modbus client's log records carry
+  `subject=inverter`.
+- Issue guard pinned to `SukramJ/.github` v1.1.0, which accepts the
+  diagnostic report instead of the two files.
+
 # Unreleased
 
 ## Added

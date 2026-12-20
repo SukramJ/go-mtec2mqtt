@@ -44,7 +44,7 @@ body:
       required: true
     attributes:
       label: go-mtec2mqtt version
-      placeholder: 4.3.0
+      placeholder: 4.4.0
   - type: textarea
     id: report
     validations:
