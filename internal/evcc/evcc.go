@@ -43,6 +43,7 @@ const (
 	KeyPowerL2      = "power_l2"
 	KeyPowerL3      = "power_l3"
 	KeySoC          = "soc"
+	KeyMinSoC       = "minsoc"
 	KeyBatteryMode  = "batterymode"
 )
 
@@ -64,7 +65,7 @@ func (i Item) Unit() string {
 		return "W"
 	case KeyEnergy, KeyReturnEnergy:
 		return "kWh"
-	case KeySoC:
+	case KeySoC, KeyMinSoC:
 		return "%"
 	}
 	return ""
@@ -82,6 +83,7 @@ var names = map[Item][2]string{
 	{RolePV, KeyEnergy}:            {"PV energy", "PV Energie"},
 	{RoleBattery, KeyPower}:        {"Battery power", "Batterie Leistung"},
 	{RoleBattery, KeySoC}:          {"Battery SOC", "Batterie SOC"},
+	{RoleBattery, KeyMinSoC}:       {"Battery minimum SOC", "Batterie Mindest-SOC"},
 	{RoleBattery, KeyEnergy}:       {"Battery discharged", "Batterie entladen"},
 	{RoleBattery, KeyReturnEnergy}: {"Battery charged", "Batterie geladen"},
 	BatteryMode:                    {"Battery mode", "Batteriemodus"},
@@ -111,7 +113,8 @@ type source struct {
 // while exporting (household consumption is inverter − grid), so grid
 // values are negated; PV and battery power already have evcc's sign
 // (battery positive while discharging). The same convention as evcc's own
-// solinteg-gen3 template, which covers the Energybutler GEN3.
+// solinteg-gen3 template, which covers the Energybutler GEN3; minsoc is
+// that template's minsoc too (52503, the on-grid battery end SOC).
 var sources = []source{
 	{Item{RoleGrid, KeyPower}, "grid_power", -1},
 	{Item{RoleGrid, KeyPowerL1}, "grid_a", -1},
@@ -123,6 +126,7 @@ var sources = []source{
 	{Item{RolePV, KeyEnergy}, "pv_total", 1},
 	{Item{RoleBattery, KeyPower}, "battery", 1},
 	{Item{RoleBattery, KeySoC}, "battery_soc", 1},
+	{Item{RoleBattery, KeyMinSoC}, "on_grid_soc_limit", 1},
 	{Item{RoleBattery, KeyEnergy}, "battery_discharge_total", 1},
 	{Item{RoleBattery, KeyReturnEnergy}, "battery_charge_total", 1},
 }
@@ -174,12 +178,17 @@ func Derive(values map[string]any) map[Item]float64 {
 // Mode is an evcc battery mode.
 type Mode string
 
-// The three battery modes the profile supports.
+// The three battery modes the profile supports, named as evcc names them
+// (evcc renamed hold to holddischarge in 0.320).
 const (
 	ModeNormal Mode = "normal"
-	ModeHold   Mode = "hold"
+	ModeHold   Mode = "holddischarge"
 	ModeCharge Mode = "charge"
 )
+
+// Modes lists the battery modes the profile supports, in evcc's order:
+// what an evcc.yaml declares as `batterymodes`.
+func Modes() []Mode { return []Mode{ModeNormal, ModeHold, ModeCharge} }
 
 // Inverter operation modes (register 50000) the battery modes map onto,
 // as evcc's solinteg-gen3 template maps them: Economic mode holds the
@@ -208,19 +217,19 @@ func (m Mode) Code() (int, bool) {
 var ErrCommand = errors.New("evcc: invalid command")
 
 // ParseMode reads a batterymode command: evcc's integers (1 normal,
-// 2 hold, 3 charge — what its custom meter sends) or the mode names. The
-// other evcc modes (4 holdcharge, 5 discharge) have no inverter mode and
-// are refused.
+// 2 holddischarge, 3 charge — what its custom meter sends) or the mode
+// names, including evcc's former "hold". The other evcc modes
+// (4 holdcharge, 5 discharge) have no inverter mode and are refused.
 func ParseMode(s string) (Mode, error) {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "1", string(ModeNormal):
 		return ModeNormal, nil
-	case "2", string(ModeHold):
+	case "2", string(ModeHold), "hold":
 		return ModeHold, nil
 	case "3", string(ModeCharge):
 		return ModeCharge, nil
 	}
-	return "", fmt.Errorf("%w: batterymode %q must be 1/normal, 2/hold or 3/charge", ErrCommand, s)
+	return "", fmt.Errorf("%w: batterymode %q must be 1/normal, 2/holddischarge or 3/charge", ErrCommand, s)
 }
 
 // toFloat coerces the numeric forms the register decoder emits.

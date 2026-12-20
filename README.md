@@ -224,7 +224,7 @@ starts normally; the key is ignored and logged once as
 `EVCC_ENABLE: true` publishes the shared evcc profile — the inverter as
 three evcc meters (grid, PV, battery) with evcc's units and signs, under
 `<name>/status/<serial>/evcc/<role>/<key>`, plus the battery mode command
-(`normal` / `hold` / `charge`). The same MQTT surface as
+(`normal` / `holddischarge` / `charge`). The same MQTT surface as
 [go-keba2mqtt](https://github.com/SukramJ/go-keba2mqtt) and
 [go-zendure2mqtt](https://github.com/SukramJ/go-zendure2mqtt); the
 `evcc.yaml` snippet and the details are in [`docs/evcc.md`](./docs/evcc.md).
