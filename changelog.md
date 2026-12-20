@@ -1,4 +1,4 @@
-# Unreleased
+# Version 4.4.0 (2026-12-20)
 
 ## Added
 
@@ -52,7 +52,8 @@
 
 ## Changed
 
-- Dependency: `github.com/SukramJ/go-bridgeui` 0.5.0 (was 0.4.1).
+- Dependency: `github.com/SukramJ/go-bridgeui` 0.7.0 (was 0.4.1).
+- Dependency: `sukramj.dev/go-hamqtt` 0.45.0 (was 0.44.0).
 - Dependency: `sukramj.dev/go-modbus` 0.4.0 (was 0.3.1).
 - The coordinator's and the Modbus client's log records carry
   `subject=inverter`.
