@@ -100,12 +100,11 @@ func TestLoadExplicitZeroRefreshNowIsValidationError(t *testing.T) {
 		}
 	})
 	t.Run("lowercase key", func(t *testing.T) {
-		// yaml.v3 binds struct fields case-insensitively, so
-		// "refresh_now: 0" decodes into Config.RefreshNow just like
-		// "REFRESH_NOW: 0" does. The raw-map presence check that
-		// decides whether to apply the default must recognise the
-		// lower-case key too, or it wrongly treats the explicit 0 as
-		// absent and silently resets it to the default.
+		// [Load] upper-cases every key before the decode, so
+		// "refresh_now: 0" binds Config.RefreshNow just like
+		// "REFRESH_NOW: 0" does (yaml.v3 itself matches keys
+		// exactly, gopkg.in/yaml.v3 v3.0.1 decode.go:921), and the
+		// explicit 0 must not be replaced by the default.
 		yaml := minimumYAML + "refresh_now: 0\n"
 		_, err := Load(strings.NewReader(yaml), nil)
 		if _, ok := errors.AsType[*ValidationError](err); !ok {
@@ -606,5 +605,35 @@ func TestHASSBirthTopic(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "HASS_BIRTH_TOPIC") {
 			t.Errorf("HASS_BIRTH_TOPIC %q: err = %v, want a refusal naming the key", bad, err)
 		}
+	}
+}
+
+// yaml.v3 matches a mapping key against the yaml tag exactly
+// (gopkg.in/yaml.v3 v3.0.1 decode.go:921), so a lower- or mixed-case key
+// must be canonicalised before the decode, or it is dropped while still
+// counting as present for the defaults.
+func TestLoadLowerCaseKeysAreBound(t *testing.T) {
+	yaml := strings.Replace(minimumYAML, "MQTT_PORT: 1883\n", "mqtt_port: 8883\n", 1) +
+		"refresh_now: 30\nRefresh_Config: 45\n"
+	env := fakeEnv{vars: map[string]string{"MTEC_refresh_day": "120"}}
+	c, err := Load(strings.NewReader(yaml), env)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if c.MQTTPort != 8883 || c.RefreshNow != 30 || c.RefreshConfig != 45 || c.RefreshDay != 120 {
+		t.Errorf("lower-case keys dropped: mqtt_port=%d refresh_now=%d refresh_config=%d refresh_day=%d",
+			c.MQTTPort, c.RefreshNow, c.RefreshConfig, c.RefreshDay)
+	}
+}
+
+// A key given twice in different case is refused, naming the key:
+// either value would be a guess.
+func TestLoadDuplicateCaseKeyIsValidationError(t *testing.T) {
+	_, err := Load(strings.NewReader(minimumYAML+"refresh_now: 30\nREFRESH_NOW: 20\n"), nil)
+	if _, ok := errors.AsType[*ValidationError](err); !ok {
+		t.Fatalf("expected *ValidationError, got %T (%v)", err, err)
+	}
+	if !strings.Contains(err.Error(), "REFRESH_NOW is set more than once") {
+		t.Errorf("expected the duplicate key named, got %v", err)
 	}
 }
