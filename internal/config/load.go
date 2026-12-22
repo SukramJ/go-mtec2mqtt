@@ -55,6 +55,10 @@ func Load(r io.Reader, env Env) (*Config, error) {
 		raw = map[string]any{}
 	}
 
+	raw, err := canonicalKeys(raw)
+	if err != nil {
+		return nil, err
+	}
 	var appliedEnv []string
 	if env != nil {
 		appliedEnv = applyEnvOverrides(raw, env)
@@ -109,6 +113,30 @@ func checkRenamedKeys(raw map[string]any) error {
 		return &ValidationError{Issues: issues}
 	}
 	return nil
+}
+
+// canonicalKeys returns raw with every key upper-cased. yaml.v3 matches
+// a mapping key against the yaml tag exactly (gopkg.in/yaml.v3 v3.0.1
+// decode.go:921, sinfo.FieldsMap[sname]), so "refresh_now: 30" would
+// otherwise be dropped silently while still counting as present for the
+// defaults. A key spelled twice in different case is refused, since
+// either choice would be a guess.
+func canonicalKeys(raw map[string]any) (map[string]any, error) {
+	out := make(map[string]any, len(raw))
+	var issues []string
+	for k, v := range raw {
+		key := strings.ToUpper(k)
+		if _, dup := out[key]; dup {
+			issues = append(issues, fmt.Sprintf("%s is set more than once (keys differ only in case)", key))
+			continue
+		}
+		out[key] = v
+	}
+	if len(issues) > 0 {
+		sort.Strings(issues)
+		return nil, &ValidationError{Issues: issues}
+	}
+	return out, nil
 }
 
 // LoadFile is a convenience wrapper around [Load] that opens path
@@ -184,7 +212,8 @@ var stringYAMLKeys = sync.OnceValue(func() map[string]struct{} {
 })
 
 // applyEnvOverrides walks every MTEC_<KEY>=value pair in env and sets
-// raw[KEY] = coerced(value). The raw map is mutated in place. It
+// raw[KEY] = coerced(value), KEY upper-cased like the file's keys
+// ([canonicalKeys]). The raw map is mutated in place. It
 // returns the sorted list of MTEC_* env-var names (with prefix) that
 // were actually applied, so [Load] can name the culprit when the
 // merged config subsequently fails to decode.
@@ -208,7 +237,7 @@ func applyEnvOverrides(raw map[string]any, env Env) []string {
 		if !strings.HasPrefix(key, EnvPrefix) {
 			continue
 		}
-		cfgKey := key[len(EnvPrefix):]
+		cfgKey := strings.ToUpper(key[len(EnvPrefix):])
 		if cfgKey == "" {
 			continue
 		}

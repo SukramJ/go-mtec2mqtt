@@ -75,22 +75,15 @@ const (
 	DefaultDischargeActiveValue = 50
 )
 
-// rawHasKey reports whether raw contains key, compared case-
-// insensitively. yaml.v3 binds struct fields against their yaml tag
-// case-insensitively (e.g. "refresh_now: 0" decodes into
-// Config.RefreshNow exactly like "REFRESH_NOW: 0" does), but raw
-// is a plain map[string]any decoded straight from the document, so its
-// keys keep whatever case the YAML author (or an MTEC_* env var) used.
-// A presence check that only tries the canonical upper-case tag would
-// therefore miss a lower/mixed-case key and wrongly treat an explicit
-// value as absent — silently overwriting it with the field's default.
+// rawHasKey reports whether raw contains key. raw's keys are upper-case
+// by the time it is called: [Load] canonicalises the file's keys
+// ([canonicalKeys]) and the MTEC_* overrides ([applyEnvOverrides])
+// before anything reads them, because yaml.v3 matches a mapping key
+// against the yaml tag exactly (gopkg.in/yaml.v3 v3.0.1 decode.go:921),
+// not case-insensitively. The lookup is therefore exact.
 func rawHasKey(raw map[string]any, key string) bool {
-	for k := range raw {
-		if strings.EqualFold(k, key) {
-			return true
-		}
-	}
-	return false
+	_, ok := raw[key]
+	return ok
 }
 
 // applyDefaults fills in any field whose YAML+env round left it at its
@@ -101,9 +94,8 @@ func rawHasKey(raw map[string]any, key string) bool {
 // presence in raw, not the zero value, decides whether the default
 // applies: an explicit 0 must survive so Validate can reject (or
 // accept) it on its own merits, rather than being silently replaced by
-// the default. raw is the merged file+env key set; presence is checked
-// case-insensitively via [rawHasKey] since yaml.v3 itself binds struct
-// fields case-insensitively.
+// the default. raw is the merged file+env key set with upper-cased keys;
+// presence is checked via [rawHasKey].
 // Fields without a default — the mandatory connection parameters —
 // are left at zero and caught by [Validate].
 func applyDefaults(c *Config, raw map[string]any) {

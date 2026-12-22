@@ -2,6 +2,14 @@
 
 ## Fixed
 
+- **Configuration keys in lower or mixed case are honoured**: a key such
+  as `refresh_now: 30` in `config.yaml`, or an override such as
+  `MTEC_refresh_day=120`, was silently dropped (yaml.v3 matches keys to
+  their names exactly). The setting fell back to its default, or, where
+  the key still counted as set, stayed at 0, which the start then
+  refused with a misleading "got 0" error. Keys are now matched
+  regardless of case; a key given twice in different case is refused
+  with an error naming it.
 - **evcc snippet works with current evcc** (tested against 0.321):
   `docs/evcc.md` now declares `batterymodes: ["normal", "holddischarge",
   "charge"]` on the battery meter. evcc 0.316 and later cannot ask an MQTT
