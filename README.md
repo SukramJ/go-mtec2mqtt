@@ -462,7 +462,8 @@ in the M-TEC app, with your notes. Both only read what the polls read and
 go into the *Device support* issue form.
 
 The newest 20 reports per kind are kept in `$MTEC_DATA_DIR/diagreports`
-(the add-on: `/data/diagreports`), else
+(the add-on: `/data/diagreports`; the service of the Linux installer:
+`/var/lib/go-mtec2mqtt/mtec2mqtt/diagreports`), else
 `$XDG_STATE_HOME/mtec2mqtt/diagreports` or
 `~/.local/state/mtec2mqtt/diagreports`; without a writable directory
 they stay in memory. In a container, mount a volume and set

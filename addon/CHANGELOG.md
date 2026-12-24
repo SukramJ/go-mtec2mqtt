@@ -19,6 +19,14 @@
 - **Installer without a terminal**: the answer to a question also held the
   question, so `config.yaml` got a wrong `MODBUS_IP` and
   `MQTT_SERVER`.
+- **Quotes and backslashes in the installer's answers**: a `"` or `\` could
+  make `config.yaml` unreadable, and the service did not start. Answers are
+  now written as they were typed.
+- **Diagnostic reports of the installed service survive a restart**: the
+  service of `script/install.sh` had no directory it may write to, and its
+  reports were lost with every restart. They are now in
+  `/var/lib/go-mtec2mqtt`. **For an existing installation run the installer
+  again**; it rewrites the systemd unit and leaves `config.yaml` alone.
 
 ## Changed
 
