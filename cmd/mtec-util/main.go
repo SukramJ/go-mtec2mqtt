@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Command mtec-util is an interactive CLI for poking at M-TEC
 // Energybutler Modbus registers.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package config holds the daemon's runtime settings: one flat YAML
 // document whose keys are the field tags below.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package modbus is the Modbus-TCP layer for the M-TEC Energybutler: the
 // catalog-aware [Reader] on top of the shared transport in

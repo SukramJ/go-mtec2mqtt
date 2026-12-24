@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-mtec2mqtt Authors.
 # Multi-stage build for go-mtec2mqtt.
 #
 # CGO is disabled so the resulting binary is statically linked against

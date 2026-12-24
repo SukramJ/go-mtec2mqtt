@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package hass builds the Home Assistant MQTT discovery document from the
 // M-TEC register catalog and owns every topic this bridge derives.
