@@ -296,7 +296,7 @@ install -m 0644 -o root -g root "${STAGE}/config-template.yaml" "${PREFIX}/confi
 install -m 0644 -o root -g root "${STAGE}/README.md"        "${PREFIX}/README.md"
 install -m 0644 -o root -g root "${STAGE}/LICENSE"          "${PREFIX}/LICENSE"
 install -m 0644 -o root -g root "${STAGE}/changelog.md"     "${PREFIX}/changelog.md"
-# Archives up to 4.4.0 do not have these files.
+# What goes with the register list, where the archive has it.
 for f in LICENSE.registers LICENSE.registers.GPL-3.0 NOTICE.md; do
 	if [ -f "${STAGE}/${f}" ]; then
 		install -m 0644 -o root -g root "${STAGE}/${f}" "${PREFIX}/${f}"
