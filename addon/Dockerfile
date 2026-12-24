@@ -69,7 +69,7 @@ FROM ${BUILD_FROM}
 # /app and make /app the WORKDIR below.
 COPY --from=builder /out/mtec2mqtt /usr/bin/mtec2mqtt
 COPY --from=builder /src/registers.yaml /app/registers.yaml
-COPY --from=builder /src/LICENSE /src/LICENSE.registers /src/NOTICE.md /app/
+COPY --from=builder /src/LICENSE /src/LICENSE.registers /src/LICENSE.registers.GPL-3.0 /src/NOTICE.md /app/
 
 # Run from /app so the default relative catalog path resolves; the daemon
 # itself otherwise needs no writable working directory.

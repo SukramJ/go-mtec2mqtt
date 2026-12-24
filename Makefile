@@ -47,7 +47,7 @@ RELEASE_TARGETS  ?= linux/amd64 linux/arm64 darwin/arm64
 # I packaging" answer. Override via `make release RELEASE_VERSION=...`
 # for ad-hoc dry runs.
 RELEASE_VERSION  ?= $(shell awk -F'"' '/^[[:space:]]*Version = /{print $$2; exit}' internal/version/version.go)
-RELEASE_PAYLOAD  := registers.yaml config-template.yaml README.md LICENSE LICENSE.registers NOTICE.md changelog.md
+RELEASE_PAYLOAD  := registers.yaml config-template.yaml README.md LICENSE LICENSE.registers LICENSE.registers.GPL-3.0 NOTICE.md changelog.md
 
 .PHONY: help
 help: ## show this help

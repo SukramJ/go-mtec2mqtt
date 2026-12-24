@@ -16,6 +16,9 @@
   setter which modes it supports and refused the snippet's `batterymode`
   with "battery mode: no supported modes, add batteryModes". A docs test
   keeps the list equal to the modes the bridge accepts.
+- **Installer without a terminal**: the answer to a question also held the
+  question, so `config.yaml` got a wrong `MODBUS_IP` and
+  `MQTT_SERVER`.
 
 ## Changed
 
@@ -27,6 +30,8 @@
   `docs/provenance.md` has the rules and `script/headercheck` checks them.
   The release archives and the Docker and add-on images carry `NOTICE.md`
   and `LICENSE.registers` beside `registers.yaml`.
+- **Text of the GPL version 3**: `LICENSE.registers.GPL-3.0` holds the text
+  `LICENSE.registers` refers to and is shipped beside it.
 - **`mtec-util` is a console with commands**: `list`, `groups`, `read`, `get`
   and `set` take their argument on the same line (`read all`,
   `set 52601 30`) and ask for it when it is left out. The numbers `1` to `5`

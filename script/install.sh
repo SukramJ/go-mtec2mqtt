@@ -79,14 +79,16 @@ esac
 TTY=/dev/tty
 [ -r "$TTY" ] || TTY=/dev/stdin
 
+# The answer goes to stdout, so the question never may: without a terminal it
+# goes to stderr.
 prompt() {
 	local question="$1" default="${2:-}" answer
 	if [ -n "$default" ]; then
 		printf '%s%s%s [%s]: ' "${BOLD}" "$question" "${RESET}" "$default" > /dev/tty 2>/dev/null \
-			|| printf '%s [%s]: ' "$question" "$default"
+			|| printf '%s [%s]: ' "$question" "$default" >&2
 	else
 		printf '%s%s%s: ' "${BOLD}" "$question" "${RESET}" > /dev/tty 2>/dev/null \
-			|| printf '%s: ' "$question"
+			|| printf '%s: ' "$question" >&2
 	fi
 	IFS= read -r answer <"$TTY" || answer=""
 	[ -n "$answer" ] || answer="$default"
@@ -212,8 +214,8 @@ install -m 0644 -o root -g root "${STAGE}/config-template.yaml" "${PREFIX}/confi
 install -m 0644 -o root -g root "${STAGE}/README.md"        "${PREFIX}/README.md"
 install -m 0644 -o root -g root "${STAGE}/LICENSE"          "${PREFIX}/LICENSE"
 install -m 0644 -o root -g root "${STAGE}/changelog.md"     "${PREFIX}/changelog.md"
-# Archives up to 4.4.0 do not have these two.
-for f in LICENSE.registers NOTICE.md; do
+# Archives up to 4.4.0 do not have these files.
+for f in LICENSE.registers LICENSE.registers.GPL-3.0 NOTICE.md; do
 	if [ -f "${STAGE}/${f}" ]; then
 		install -m 0644 -o root -g root "${STAGE}/${f}" "${PREFIX}/${f}"
 	fi
