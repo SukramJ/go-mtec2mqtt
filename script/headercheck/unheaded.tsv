@@ -12,6 +12,7 @@ script/headercheck/*.tsv	-	a list a check reads
 *.png	-	an image, made for this project
 registers.yaml	MTECmqtt	its own head names holder and licence; the catalogue is a work beside the program
 LICENSE.registers	-	the licence text of registers.yaml
+LICENSE.registers.GPL-3.0	-	the text of the GPL version 3, which LICENSE.registers refers to
 internal/hass/testdata/	MTECmqtt	written by the golden tests from registers.yaml (-update-golden)
 internal/coordinator/testdata/	MTECmqtt	written by the golden test from registers.yaml (-update-topics-golden)
 internal/web/i18n/*.json	-	JSON has no comments; the labels are written for this project

@@ -15,7 +15,8 @@ catalogue this project uses. Thank you!
 ### MTECmqtt — LGPL-3.0-or-later
 
 MTECmqtt, Copyright 2024 Christian Rödel, LGPL-3.0-or-later
-([text](LICENSE.registers)).
+([text](LICENSE.registers), and the
+[text of the GPL version 3](LICENSE.registers.GPL-3.0) it refers to).
 
 - Source: <https://github.com/croedel/MTECmqtt>, `src/mtecmqtt/registers.yaml`,
   read at `71cdde40732e`.
