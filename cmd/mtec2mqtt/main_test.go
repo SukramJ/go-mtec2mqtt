@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package main
 
@@ -96,16 +96,14 @@ func TestFatalErr(t *testing.T) {
 	}
 }
 
-// TestWillIsTheRuntimesOwnStatement is what replaces the two
-// announceAvailability tests this daemon used to carry.
+// TestWillIsTheRuntimesOwnStatement: will and birth come from the one runtime.
 //
 // The birth and the will used to be two literals in run(): a topic
 // string handed to mqtt.Will and the same string handed to a publish
-// helper. They agreed, and "they agree" is precisely the property two
-// sibling bridges failed to keep — their will's topic is referenced by no
-// published entity, so a hard crash writes "offline" where nothing reads
-// it and every entity stays available forever, showing the last value it
-// ever saw.
+// helper. They agreed, but nothing held them to it: with a will whose
+// topic no published entity references, a hard crash writes where nothing
+// reads it and every entity stays available forever, showing the last
+// value it ever saw.
 //
 // There is now one statement. publisher.Config takes the topic.Layout the
 // discovery side renders from and derives the status topic from its
@@ -142,7 +140,7 @@ func TestWillIsTheRuntimesOwnStatement(t *testing.T) {
 			"Home Assistant that subscribes after the crash, which is exactly when it needs telling")
 	}
 	if mqtt.QoS(will.QoS) != mqtt.QoS0 {
-		t.Errorf("will qos = %v, want QoS0 — unchanged from every previous release", will.QoS)
+		t.Errorf("will qos = %v, want QoS0", will.QoS)
 	}
 	// The runtime derives the status topic from the Layout rather than
 	// taking a literal, and refuses a disagreement. Asserted because it is

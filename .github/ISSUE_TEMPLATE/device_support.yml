@@ -1,3 +1,6 @@
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-mtec2mqtt Authors.
+
 name: Device support
 description: An inverter or a register is not supported, or only partly — a value is missing, wrong or shown as unknown.
 labels: [device-support]

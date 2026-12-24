@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-mtec2mqtt Authors.
 # Home Assistant add-on Dockerfile (local-build FALLBACK path).
 #
 # PREFERRED PATH: do not build this file at all. Instead let the Supervisor
@@ -29,7 +30,7 @@
 # BUILD_FROM (the per-arch HA base image) is consumed by the runtime stage's
 # `FROM ${BUILD_FROM}`. An ARG used in a FROM must be declared *before the first
 # FROM* to be a global build arg; declaring it only next to the runtime FROM
-# leaves it blank. The Supervisor (and addon-image.yml) supply it per arch.
+# leaves it blank. addon-image.yml passes it per arch.
 ARG BUILD_FROM
 
 # ---------- Stage 1: build the Go binary ----------
@@ -68,6 +69,7 @@ FROM ${BUILD_FROM}
 # /app and make /app the WORKDIR below.
 COPY --from=builder /out/mtec2mqtt /usr/bin/mtec2mqtt
 COPY --from=builder /src/registers.yaml /app/registers.yaml
+COPY --from=builder /src/LICENSE /src/LICENSE.registers /src/NOTICE.md /app/
 
 # Run from /app so the default relative catalog path resolves; the daemon
 # itself otherwise needs no writable working directory.
@@ -80,10 +82,10 @@ RUN chmod +x /run.sh
 # Diagnostic web UI served through Ingress.
 EXPOSE 8080
 
-# Add-on image labels (BUILD_ARCH / BUILD_VERSION are injected by the
-# Supervisor build; defaults keep manual builds from failing).
+# Add-on image labels (BUILD_ARCH / BUILD_VERSION are build arguments; the
+# defaults keep manual builds from failing).
 ARG BUILD_ARCH=amd64
-ARG BUILD_VERSION=1.11.0
+ARG BUILD_VERSION=dev
 LABEL \
   io.hass.version="${BUILD_VERSION}" \
   io.hass.type="addon" \

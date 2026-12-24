@@ -25,9 +25,7 @@ SOFTWARE.
 Scope of this file
 
 The MIT terms above cover the program: everything under cmd/ and internal/,
-and the remaining source tree. It is an independent Go implementation, not a
-translation of any earlier work; NOTICE.md records the measurements behind
-that statement.
+and the remaining source tree.
 
 They do NOT cover registers.yaml. That file is a separate work, derived from
 croedel/MTECmqtt, and stays under the GNU Lesser General Public License,

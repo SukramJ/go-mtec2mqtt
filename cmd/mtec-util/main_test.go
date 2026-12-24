@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package main
 
@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"sukramj.dev/go-modbus/modbustest"
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/registers"
 )
@@ -27,61 +29,49 @@ func isolate(t *testing.T) {
 	t.Setenv("APPDATA", t.TempDir())
 }
 
-// TestListAllOptionExitsCleanly drives the menu with stdin scripted
-// to pick "1" then "x", confirms the catalog listing showed up and
-// the loop exited. The interactive parts of mtec-util are otherwise
-// hard to cover end-to-end; this pins the I/O wiring.
-func TestListAllOptionExitsCleanly(t *testing.T) {
-	isolate(t)
-	in := strings.NewReader("1\nx\n")
+// session runs the console on the shipped catalog with the given input
+// lines and returns what it printed.
+func session(t *testing.T, lines ...string) string {
+	t.Helper()
 	var out bytes.Buffer
+	in := strings.NewReader(strings.Join(lines, "\n") + "\n")
 	if err := run("", "../../registers.yaml", in, &out); err != nil {
 		t.Fatalf("run: %v", err)
 	}
-	body := out.String()
-	for _, want := range []string{
-		"List all known registers",
-		"Inverter serial number",
-		"Grid power",
-		"Bye!",
-	} {
+	return out.String()
+}
+
+func wantOutput(t *testing.T, body string, parts ...string) {
+	t.Helper()
+	for _, want := range parts {
 		if !strings.Contains(body, want) {
-			t.Errorf("output missing %q\n----\n%s\n----", want, body)
+			t.Errorf("output lacks %q\n----\n%s\n----", want, body)
 		}
 	}
 }
 
-func TestListByGroupOption(t *testing.T) {
+// TestCatalogCommandsWorkOffline: the whole catalog and the view per group
+// need no Modbus settings; the words and the former numbers select the same.
+func TestCatalogCommandsWorkOffline(t *testing.T) {
 	isolate(t)
-	in := strings.NewReader("2\nx\n")
-	var out bytes.Buffer
-	if err := run("", "../../registers.yaml", in, &out); err != nil {
-		t.Fatalf("run: %v", err)
+	list := session(t, "list", "quit")
+	wantOutput(t, list, "ADDRESS", "serial_no", "grid_power", "read/write")
+	if got := session(t, "1", "x"); got != list {
+		t.Error("1 and list differ")
 	}
-	body := out.String()
-	for _, want := range []string{
-		"Group static:",
-		"Group now_base:",
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("output missing %q\n----\n%s\n----", want, body)
-		}
+	groups := session(t, "groups", "quit")
+	wantOutput(t, groups, "[static] ", "[now_base] ")
+	if got := session(t, "2", "x"); got != groups {
+		t.Error("2 and groups differ")
 	}
 }
 
-// TestReadGroupWithoutConnectionReportsError exercises option 3 with
-// no config (Modbus unavailable) and asserts a graceful error rather
-// than a crash.
-func TestReadGroupWithoutConnectionReportsError(t *testing.T) {
+// TestInverterCommandsWithoutSettings: without Modbus settings the commands
+// that need the inverter say what is missing.
+func TestInverterCommandsWithoutSettings(t *testing.T) {
 	isolate(t)
-	in := strings.NewReader("3\nx\n")
-	var out bytes.Buffer
-	if err := run("", "../../registers.yaml", in, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	body := out.String()
-	if !strings.Contains(body, "no Modbus connection") {
-		t.Errorf("expected no-connection notice in output\n----\n%s\n----", body)
+	for _, line := range []string{"read all", "get 10000", "set 52601 5", "3", "4", "5"} {
+		wantOutput(t, session(t, line, "quit"), "no Modbus settings were found")
 	}
 }
 
@@ -120,66 +110,50 @@ func setEnvOnlyModbusConfig(t *testing.T, host string, port, timeoutSeconds int)
 	t.Setenv("MTEC_MQTT_TOPIC", "mtec")
 }
 
-// TestEnvOnlyConfigEnablesMenuWithoutConfigFile pins the fix for the
-// "mtec-util has no env-only fallback" finding: when no config.yaml is
+// TestEnvOnlyConfigWithoutConfigFile pins the
+// env-only fallback: when no config.yaml is
 // found anywhere in the search path, mtec-util must fall back to a
 // pure MTEC_*-environment config — like the daemon's loadConfig — and
-// keep the read/write menu options enabled, instead of disabling them
-// permanently just because no file exists. Only option "1" (catalog
-// listing) is exercised here, and it must stay dial-free even though a
-// usable Modbus config exists — pinning the lazy-connect fix at the
-// same time.
-func TestEnvOnlyConfigEnablesMenuWithoutConfigFile(t *testing.T) {
+// keep the commands that need the inverter. Only the catalog listing is
+// exercised here, and it must not dial although usable Modbus settings
+// exist.
+func TestEnvOnlyConfigWithoutConfigFile(t *testing.T) {
 	isolate(t)
 	setEnvOnlyModbusConfig(t, "127.0.0.1", closedTCPPort(t), 2)
 
-	in := strings.NewReader("1\nx\n")
-	var out bytes.Buffer
-	if err := run("", "../../registers.yaml", in, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	body := out.String()
+	body := session(t, "list", "quit")
 	if !strings.Contains(body, "using MTEC_* environment variables only") {
 		t.Errorf("expected env-only fallback notice\n----\n%s\n----", body)
 	}
-	if strings.Contains(body, "no Modbus connection") {
-		t.Errorf("env-only config should have enabled the read/write menu\n----\n%s\n----", body)
+	if strings.Contains(body, "are not available") {
+		t.Errorf("env-only config was not accepted\n----\n%s\n----", body)
 	}
 	if strings.Contains(body, "connecting to") {
-		t.Errorf("catalog-only option must stay fully offline\n----\n%s\n----", body)
+		t.Errorf("the catalog listing must stay offline\n----\n%s\n----", body)
 	}
 }
 
-// TestEnvOnlyConfigLazilyConnectsOnReadOption pins the fix for the
-// "blocking connect before the menu is shown" finding: the Modbus dial
-// must not happen until a menu option that actually needs it runs, and
+// TestEnvOnlyConfigConnectsOnFirstRead pins the late connect: the Modbus
+// dial must not happen until a command that needs it runs, and
 // a one-line notice must appear right before it — MODBUS_TIMEOUT is
 // configurable up to 600s, and a silent multi-minute pause looks like
 // a hang otherwise. The reserved-then-released port guarantees a fast
 // "connection refused" instead of a real timeout wait.
-func TestEnvOnlyConfigLazilyConnectsOnReadOption(t *testing.T) {
+func TestEnvOnlyConfigConnectsOnFirstRead(t *testing.T) {
 	isolate(t)
 	port := closedTCPPort(t)
 	setEnvOnlyModbusConfig(t, "127.0.0.1", port, 2)
 
-	// "4" (read single register) → any register key → "x" to exit; the
-	// connect attempt happens before the key is even looked up in the
-	// catalog, so the key value itself does not matter here.
-	in := strings.NewReader("4\n1\nx\n")
-	var out bytes.Buffer
-	if err := run("", "../../registers.yaml", in, &out); err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	body := out.String()
+	body := session(t, "get 11000", "quit")
 	wantConnecting := "connecting to 127.0.0.1:" + strconv.Itoa(port) + " (timeout 2s)"
 	if !strings.Contains(body, wantConnecting) {
 		t.Errorf("expected connect notice %q\n----\n%s\n----", wantConnecting, body)
 	}
-	if !strings.Contains(body, "error: modbus connect 127.0.0.1:"+strconv.Itoa(port)) {
-		t.Errorf("expected the connect failure to surface as a menu error\n----\n%s\n----", body)
+	if !strings.Contains(body, "failed: modbus connect 127.0.0.1:"+strconv.Itoa(port)) {
+		t.Errorf("expected the connect failure to be reported\n----\n%s\n----", body)
 	}
-	if strings.Contains(body, "no Modbus connection") {
-		t.Errorf("env-only config should have enabled the read/write menu\n----\n%s\n----", body)
+	if strings.Contains(body, "are not available") {
+		t.Errorf("env-only config was not accepted\n----\n%s\n----", body)
 	}
 }
 
@@ -213,27 +187,66 @@ func TestVersionFlagPrintsBannerAndExitsZero(t *testing.T) {
 	}
 }
 
-func TestUnknownChoiceLoopsBack(t *testing.T) {
+func TestUnknownCommandGoesOn(t *testing.T) {
 	isolate(t)
-	in := strings.NewReader("?\nx\n")
+	wantOutput(t, session(t, "frobnicate", "groups", "quit"), `"frobnicate" is not a command`, "[static] ")
+}
+
+func TestEndOfInputEndsTheConsole(t *testing.T) {
+	isolate(t)
 	var out bytes.Buffer
-	if err := run("", "../../registers.yaml", in, &out); err != nil {
+	if err := run("", "../../registers.yaml", strings.NewReader(""), &out); err != nil {
 		t.Fatalf("run: %v", err)
-	}
-	body := out.String()
-	if !strings.Contains(body, `unknown option: "?"`) {
-		t.Errorf("expected unknown-option warning\n----\n%s\n----", body)
 	}
 }
 
-func TestEOFOnStdinExitsCleanly(t *testing.T) {
+// TestSetWritesOnlyAfterConfirmation: a write shows the old value beside the
+// new one and reaches the inverter only on a yes; the answer to anything
+// else, the end of the input included, is no.
+func TestSetWritesOnlyAfterConfirmation(t *testing.T) {
 	isolate(t)
-	// No newline → Scan returns false on first prompt.
-	in := strings.NewReader("")
-	var out bytes.Buffer
-	if err := run("", "../../registers.yaml", in, &out); err != nil {
-		t.Fatalf("run: %v", err)
+	for _, tc := range []struct {
+		name  string
+		lines []string
+		want  uint16
+	}{
+		{"yes", []string{"set 52601 30", "y"}, 300},
+		{"asked for both", []string{"set", "52601", "30", "yes"}, 300},
+		{"former number", []string{"5", "52601", "30", "y", "x"}, 300},
+		{"no", []string{"set 52601 30", "n"}, 250},
+		{"empty answer", []string{"set 52601 30", ""}, 250},
+		{"end of input", []string{"set 52601 30"}, 250},
+		{"no value", []string{"set 52601", "", "y"}, 250},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bank := modbustest.NewBank().Set(52601, 250)
+			srv := modbustest.NewServer(t, bank.Handle)
+			setEnvOnlyModbusConfig(t, srv.Host(), srv.Port(), 2)
+			body := session(t, tc.lines...)
+			if got, _ := bank.Get(52601); got != tc.want {
+				t.Errorf("register = %d, want %d\n----\n%s\n----", got, tc.want, body)
+			}
+			if tc.name != "no value" {
+				wantOutput(t, body, "change 25 A to 30 on the inverter?")
+			}
+		})
 	}
+}
+
+// TestReadAndGet: a value comes with its address and unit; a register the
+// inverter refuses is reported and does not end the console.
+func TestReadAndGet(t *testing.T) {
+	isolate(t)
+	srv := modbustest.NewServer(t, modbustest.NewBank().Set(52601, 250).Set(52602, 0).Set(52603, 100).Handle)
+	setEnvOnlyModbusConfig(t, srv.Host(), srv.Port(), 2)
+
+	wantOutput(t, session(t, "get 52601", "4", "52601", "x"), "52601, Charge limit: 25 A")
+	wantOutput(t, session(t, "get 11000", "list", "quit"), "failed: ", "ADDRESS")
+	for _, lines := range [][]string{{"read config"}, {"read all"}, {"read", ""}, {"3", "", "x"}} {
+		wantOutput(t, session(t, lines...), "[config]", "25 A", "incomplete:")
+	}
+	wantOutput(t, session(t, "read nothing", "get 1", "get consumption", "set 11000 1"),
+		`no group "nothing"`, `no register "1"`, "is calculated by the daemon", "can only be read")
 }
 
 // TestDirectWriteValueRejectsPseudoRegister pins the guard on the
@@ -298,12 +311,12 @@ func TestDirectWriteValueAppliesScale(t *testing.T) {
 	}
 }
 
-func TestSortedByKeyPutsPseudoRegistersLast(t *testing.T) {
+func TestByAddressPutsCalculatedValuesLast(t *testing.T) {
 	catalog, err := loadCatalog("../../registers.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := sortedByKey(catalog)
+	out := byAddress(catalog.All)
 	// Find the boundary between modbus and pseudo registers.
 	seenPseudo := false
 	for _, r := range out {

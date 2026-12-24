@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package registers models the M-TEC inverter's Modbus register catalog.
 //

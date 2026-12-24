@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -43,7 +43,7 @@ func processValues(catalog *registers.Map, raw map[string]any, lang string) map[
 }
 
 // processOne applies the single-register transformations. Exposed for
-// targeted tests; ProcessValues batches it across the whole group.
+// targeted tests; processValues batches it across the whole group.
 func processOne(reg *registers.Register, val any, lang string) any {
 	switch reg.Address {
 	case 10011:
@@ -92,8 +92,7 @@ func formatFirmware(s string) (string, bool) {
 // stripLeadingZeros drops leading zeros from each space-separated
 // numeric token so "01 27 52 20" reads as "1.27.52.20" not
 // "01.27.52.20" (the BYTE decoder formats with %02d), because
-// "V01.27.52.20" looks broken and HA dashboards display V-strings raw. Document this if/when the divergence ever causes a
-// surprise.
+// "V01.27.52.20" looks broken and Home Assistant shows the string as it is.
 func stripLeadingZeros(s string) string {
 	parts := strings.Split(s, " ")
 	for i, p := range parts {
@@ -253,8 +252,7 @@ func findRegisterByOutputKey(catalog *registers.Map, key string) *registers.Regi
 // object (spec §5.2): a JSON number, boolean or string, never a formatted
 // string. raw is the reader's value for the key (absent for a
 // pseudo-register or a synthetic switch), processed the value
-// [processValues] made of it for the web UI. round applies the configured
-// MQTT_FLOAT_FORMAT precision.
+// [processValues] made of it for the web UI.
 //
 //   - A register with hass_value_items publishes its stable token, the
 //     ENGLISH label ("on-grid"; a BIT register: "OK" or the comma-joined

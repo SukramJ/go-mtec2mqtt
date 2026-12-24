@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -26,18 +26,16 @@ import (
 // announcements, and the command router. The topic tree itself is pinned
 // next door, in topics_golden_test.go.
 
-// --- step 4: the state plane ------------------------------------------------
+// --- the state plane ------------------------------------------------
 
-// TestStateQoSIsStatedNotDefaulted is the single most expensive line of
-// this whole step, and it is a constant.
+// TestStateQoSIsStatedNotDefaulted pins the state plane's QoS as a stated
+// value.
 //
 // publisher.QoS's zero value is QoSUnset, which every runtime type in the
 // library resolves to QoS 1. This bridge has published its entire state
 // plane at QoS 0 since its first release. A StateConfig that simply
-// omitted the field would therefore have tripled this bridge's broker
-// traffic and changed the delivery guarantee of an installed base, inside
-// a step whose stated purpose is de-duplication, with a broker capture as
-// the only evidence. QoSAtMostOnce is 0x80 — outside the wire's 0-2 range
+// omitted the field would therefore have changed the delivery guarantee of
+// an installed base unseen. QoSAtMostOnce is 0x80 — outside the wire's 0-2 range
 // — precisely so "unset" and "deliberately at most once" cannot be
 // written the same way.
 //
@@ -65,10 +63,8 @@ func TestStateQoSIsStatedNotDefaulted(t *testing.T) {
 	}
 }
 
-// TestStatePublishIsDeduplicated is what step 4 buys. The poll loop
-// re-read and re-published every value of every group on every cycle —
-// roughly 11 136 messages an hour on the shipped cadences, nearly all of
-// them byte-identical to the message before. A second cycle over
+// TestStatePublishIsDeduplicated: the poll loop re-reads every value of
+// every group on every cycle, and most of them have not moved. A second cycle over
 // unchanged values must now write nothing at all.
 func TestStatePublishIsDeduplicated(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, false)
@@ -181,7 +177,7 @@ func TestPublishOnlineRepublishesTheCachedState(t *testing.T) {
 	}
 }
 
-// --- step 5: birth and LWT --------------------------------------------------
+// --- birth and LWT --------------------------------------------------
 
 // TestAnnouncementsUseTheBridgeTopic pins the three wire values of this
 // daemon's own availability marker, `<name>/connected`, on both edges:
@@ -191,10 +187,9 @@ func TestPublishOnlineRepublishesTheCachedState(t *testing.T) {
 // The topic is the SAME function the discovery builder points all 100
 // entities at, and it is deliberately not under the serial: the marker is
 // published at CONNECT, before the STATIC read that learns the serial
-// number. An availability topic no entity references is the measured
-// defect of two sibling bridges — the broker dutifully writes "offline"
-// on a hard crash and every entity stays available forever, showing the
-// last value it ever saw.
+// number. With an availability topic no entity references, the broker
+// writes 0 on a hard crash and every entity stays available forever,
+// showing the last value it ever saw.
 func TestAnnouncementsUseTheBridgeTopic(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, false)
 	want := hass.ConnectedTopic(c.deps.Cfg.MQTTTopic)
@@ -266,7 +261,7 @@ func TestWillAgreesWithTheAnnouncements(t *testing.T) {
 	}
 }
 
-// --- step 5: the command router ---------------------------------------------
+// --- the command router ---------------------------------------------
 
 // routeSet hands cmd to the route's handler the way the router does:
 // normalised by publisher.ParseSet (mqtt-smarthome §5.3) first.
@@ -461,12 +456,12 @@ func TestEmptyStatePayloadIsRefusedByBothLayers(t *testing.T) {
 }
 
 // TestPublishOnlineReopensTheDiscoveryGate is the half of the reconnect
-// path the step-5 hook left out, and it is a regression against 1.9.x.
+// path beside the state plane's.
 //
 // A (re)connect may be to a broker that came back without its retained
 // store — a mosquitto restarted without persistence, a broker failover, a
 // cloud broker's session reset. The state plane already handled it
-// (TestPublishOnlineReopensTheDedupGate); the discovery plane did not. Two
+// (TestPublishOnlineRepublishesTheCachedState); the discovery plane did not. Two
 // gates held the document shut: discoverySent, which nothing cleared
 // except a Home Assistant birth, and publisher.Runtime's `declared` map,
 // which still held the document's bytes for a broker that no longer had
@@ -520,8 +515,7 @@ func TestPublishOnlineReopensTheDiscoveryGate(t *testing.T) {
 //
 // HASS_BASE_TOPIC is a prefix and every consumer appends to it. This
 // daemon built its birth subscription by concatenation
-// ("<base>/status") while go-hamqtt's publisher.BirthTopic — exported for
-// exactly this and used nowhere in the repository — trims a trailing
+// ("<base>/status") while go-hamqtt's publisher.BirthTopic trims a trailing
 // slash. A base written "homeassistant/" therefore had the daemon
 // subscribe "homeassistant//status" while Home Assistant announces on
 // "homeassistant/status": an empty topic level is legal and DISTINCT, so
@@ -536,7 +530,7 @@ func TestPublishOnlineReopensTheDiscoveryGate(t *testing.T) {
 // Closed twice over: the value is normalised at the config boundary, and
 // the topic is the library's rather than a second spelling.
 //
-// Since go-hamqtt v0.42.0 (decision 72, api-145) the library's answer is
+// Since go-hamqtt v0.42.0 the library's answer is
 // [publisher.Runtime.BirthTopic], and it is `homeassistant/status`
 // whatever the prefix: Home Assistant derives its default birth topic
 // from the constant default prefix, not from the configured discovery

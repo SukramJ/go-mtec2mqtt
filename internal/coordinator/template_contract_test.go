@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -26,8 +26,7 @@ import (
 // Every other pin in this repository looks at one side: the document byte
 // for byte (internal/hass/testdata/bundle_*.json), or the topic tree
 // (testdata/topics.json). Nothing asked what Home Assistant makes of the one
-// when it reads the other. 2.0.0 was reviewed that way by hand, once; this
-// is the permanent form of that review.
+// when it reads the other.
 //
 // The test runs the production publish path — the shipped registers.yaml,
 // registers.Decode over raw Modbus words (what modbus.Reader hands the

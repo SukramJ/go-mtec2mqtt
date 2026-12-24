@@ -34,6 +34,7 @@ Everything else has sensible defaults; use the reference below to fine-tune.
 | `mqtt_stats_interval` | int | `60` | Seconds between `<name>/maintenance/stats`; `0` switches them off. |
 | `hass_enable` | bool | `true` | Publish Home Assistant MQTT discovery so entities appear automatically. On by default — leave enabled for the normal HA experience; disable only to manage entities manually. |
 | `hass_birth_topic` | str | `""` | Where Home Assistant announces itself (its MQTT birth message). Empty means Home Assistant's default `homeassistant/status`, whatever the discovery prefix. Set it only if you changed the birth topic in the MQTT integration's options. |
+| `hass_unique_id_include_serial` | bool | `false` | Put the inverter's serial number into the `unique_id` of every entity. Needed on every instance as soon as two of them feed one Home Assistant. Decide before the first start: Home Assistant treats a changed `unique_id` as a new entity, and the old one stays behind with its history. |
 | `device_name` | str | `""` | Optional friendly name for this inverter. When set, it becomes the Home Assistant device name (instead of the generic "MTEC EnergyButler") and is slugged into every entity's entity-id seed, so HA seeds fresh entity ids like `sensor.<device_name>_grid_power` — handy to tell multiple inverters apart. The seed is the slugified English register name, never the localised display name, so entity ids stay language-independent; only the display name follows `language`. The entity `unique_id` is left unchanged, so enabling this on an existing install does not orphan established entities; only newly created ones pick up the nicer id. Leave empty to keep the previous behaviour. MQTT topics also stay keyed on the inverter serial. |
 | `language` | list(en\|de) | `en` | UI / entity naming language. Entity ids stay language-independent, so switching never re-creates entities. |
 | `web_enable` | bool | `true` | Enable the diagnostic web UI (required for the Ingress panel). |
@@ -45,7 +46,7 @@ Everything else has sensible defaults; use the reference below to fine-tune.
 
 Fixed by the add-on (not user-configurable): the web UI binds to `0.0.0.0:8080`
 for Ingress, and `hass_base_topic` stays at Home Assistant's default
-(`homeassistant`). The refresh intervals and MQTT float format use the daemon
+(`homeassistant`). The refresh intervals use the daemon
 defaults; run the standalone binary / Docker image if you need to tune those.
 
 ## MQTT topics
@@ -69,8 +70,8 @@ Assistant entities are unaffected — the same entities, ids and history,
 re-pointed to the new topics — and are available only while the add-on is
 connected **and** the inverter answers (`connected` = 2 and `online` =
 true). Anything else reading the raw topics (Node-RED, dashboards, evcc)
-must move to the new ones. On every start the add-on clears the retained
-topics the old layout left for its own inverter, and nothing else.
+must move to the new ones. Coming from a release before 2.0, run 2.2.0 once
+first: it clears the retained topics of the old layout, 3.0.0 and later do not.
 
 **Security:** anyone who may publish on the broker can change the log level
 through `<name>/maintenance/set/loglevel`. The Mosquitto add-on is
@@ -90,20 +91,18 @@ the add-on log prints the exact topic at start-up, as
 `coordinator.discovery_bundle_built topic=…`. Take it from there rather than
 composing it.
 
-Upgrading from 1.9.x or earlier moves the fleet off the previous
-one-message-per-entity form (`homeassistant/<platform>/MTEC_<key>/config`).
-The first start retracts those 100 retained configs and then publishes the
-document, in that order — Home Assistant refuses either form while the
-other is still retained, silently, with one `WARNING [mqtt.entity] Received
-a conflicting MQTT discovery message` in its log.
+Releases up to 1.9.x published one message per entity
+(`homeassistant/<platform>/MTEC_<key>/config`). Coming from one of them, run
+2.2.0 once first: it retracts those configs, 3.0.0 and later do not, and Home
+Assistant refuses either form while the other is still retained, with one
+`WARNING [mqtt.entity] Received a conflicting MQTT discovery message` in its
+log.
 
 Nothing is re-keyed: every `unique_id` is unchanged, so entity names,
 areas, icons, history and automations survive untouched.
 
-If the add-on is stopped between the two steps the entities are briefly
-*absent*; starting it again repairs that by itself. Rolling back to an
-older add-on version needs the document cleared first, or the old version's
-per-entity configs are refused in the same silence:
+Rolling back to an add-on version up to 1.9.x needs the document cleared
+first, or the old version's per-entity configs are refused in the same way:
 
 ```bash
 mosquitto_pub -h core-mosquitto -u <user> -P <password> \
@@ -114,11 +113,6 @@ The Supervisor's Mosquitto broker is authenticated, so `-h` and `-u`/`-P` are
 not optional here — use the same credentials the add-on is configured with (or
 the Mosquitto add-on's own user). Copy the topic from the start-up log line
 above.
-
-Running **two add-on instances against two inverters**: upgrade both together.
-Before 1.10.0 the first one upgraded could retract the other's entire set of
-per-entity configs; 1.10.0 scopes that judgement to each instance's own
-inverter serial.
 
 ## Diagnostic reports
 

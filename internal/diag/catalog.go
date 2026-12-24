@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package diag is this bridge's part of the diagnostic reports
 // (go-bridgeui diagreport): its codes and their guided steps, the
 // classifier that reads a report's error into a code, the typed error data
 // of a step, the attempts that become connection reports, the Modbus
 // traffic a report shows, the unit-id probe, the environment every report
-// carries, and where the reports are kept. notes/diagreport-facts.md names
-// the signal behind every code.
+// carries, and where the reports are kept.
 package diag
 
 import "github.com/SukramJ/go-bridgeui/diagreport"

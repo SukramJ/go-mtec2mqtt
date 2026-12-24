@@ -1,17 +1,13 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package registers
 
 import "sort"
 
-// gapThreshold is the maximum number of address-word holes the
-// clusterer will tolerate before starting a new Modbus read. The value
-// (10) reflects the
-// real-world trade-off between wasted bytes-on-the-wire and the
-// overhead of a separate request — anything bigger hurts the inverter
-// (which serialises requests internally), anything smaller fragments
-// adjacent reads needlessly.
+// gapThreshold is the largest gap between two registers, in unused address
+// words, that one read still spans. It weighs words read for nothing against
+// one more request; the value 10 is a choice, not a limit of the inverter.
 const gapThreshold = 10
 
 // maxReadWords is the FC03 read limit (Modbus spec: 125 holding

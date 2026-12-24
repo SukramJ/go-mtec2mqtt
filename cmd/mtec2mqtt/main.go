@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Command mtec2mqtt is the M-TEC Energybutler → MQTT bridge daemon.
 //
@@ -228,17 +228,16 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	})
 	reader := modbus.NewReader(modbusClient, catalog)
 
-	// --- home assistant runtime (LWT, retained configs, sweep) ---
+	// --- home assistant runtime (LWT, retained configs, supersede) ---
 	//
 	// Built BEFORE the MQTT client, because the Last Will is part of
 	// CONNECT and the will is this runtime's statement: Will() returns the
 	// same topic and the same two payloads AnnounceOnline and
 	// AnnounceOffline write, and publisher.Config refuses a StatusTopic
 	// that disagrees with its Layout's Bridge(). So the bridge structurally
-	// cannot configure a will no published entity references — the measured
-	// defect of two sibling bridges, where a hard crash writes "offline"
-	// where nothing reads it and every entity in Home Assistant stays
-	// available forever, showing the last value it ever saw.
+	// cannot configure a will no published entity references — with one, a
+	// hard crash writes where nothing reads it and every entity in Home
+	// Assistant stays available forever, showing the last value it ever saw.
 	//
 	// The status topic is `<name>/connected` (hass.ConnectedTopic), the
 	// SAME topic all 100 entities read their bridge-level availability
@@ -285,8 +284,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		CleanStart: true,
 		// Every field from Will(), none of them a literal here. A literal
 		// would be a second statement of the availability policy that has
-		// to agree with the library's, and "has to agree" is how the two
-		// sibling bridges got theirs wrong.
+		// to agree with the library's.
 		Will: &mqtt.Will{
 			Topic:   will.Topic,
 			Payload: will.Payload,
@@ -416,8 +414,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		Instance:     instance,
 		// The broker's advertised Maximum Packet Size and the client's own
 		// PUBLISH size, wired together by packetHooks: the device document's
-		// size is checked before the retraction that cannot be undone rather
-		// than by the publish that follows it.
+		// size is checked before the publish rather than by it.
 		BrokerMaxPacketSize: maxPacket,
 		PublishSize:         publishSize,
 		Reports:             reports,
@@ -431,7 +428,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// Registered before Start so the first connect announces too. The
 	// will only fires on ungraceful death; without a matching birth
 	// publish a single network blip would leave the retained availability
-	// topic stuck at "offline" for the rest of the daemon's uptime.
+	// topic stuck at 0 for the rest of the daemon's uptime.
 	mqttLifecycle.OnConnect(func(hookCtx context.Context) {
 		c.PublishOnline(hookCtx)
 	})
@@ -445,7 +442,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		// Graceful disconnect — bounded so a hung broker can't block
 		// shutdown for more than a few seconds. A clean DISCONNECT
 		// suppresses the broker-side will, so leave the retained
-		// availability topic at "offline" ourselves first.
+		// availability topic at 0 ourselves first.
 		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer stopCancel()
 		c.PublishOffline(stopCtx)
@@ -490,11 +487,6 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	return g.Wait()
 }
 
-// instanceInfo is the project's own `<name>/info` fields (mqtt-smarthome
-// §6 allows them beside the spec's): where the inverter is reached, and
-// whether Home Assistant discovery is on. Static — `info` is published on
-// every connect, before the STATIC read that learns the serial, so the
-// serial is not one of them.
 // packetClient is what [packetHooks] reads off the MQTT client.
 type packetClient interface {
 	ConnectResult() (mqtt.ConnectResult, bool)
@@ -525,6 +517,11 @@ func packetHooks(client packetClient) (
 	return maxPacket, publishSize
 }
 
+// instanceInfo is the project's own `<name>/info` fields (mqtt-smarthome
+// §6 allows them beside the spec's): where the inverter is reached, and
+// whether Home Assistant discovery is on. Static — `info` is published on
+// every connect, before the STATIC read that learns the serial, so the
+// serial is not one of them.
 func instanceInfo(cfg *config.Config) map[string]any {
 	return map[string]any{
 		"modbus":       net.JoinHostPort(cfg.ModbusIP, strconv.Itoa(cfg.ModbusPort)),
@@ -785,9 +782,9 @@ func beginStartup(reports *diagreport.Store) *diagreport.Recorder {
 	return reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
 }
 
-// unitProbe is the coordinator's unit-id probe: it reads the serial
-// number register, the one every Energybutler answers, under
-// MODBUS_SLAVE and the common unit ids (diag.ProbeUnits).
+// unitProbe is the coordinator's unit-id probe: it reads the serial number
+// register, which the bridge needs at start anyway, under MODBUS_SLAVE and the
+// common unit ids (diag.ProbeUnits).
 func unitProbe(cfg *config.Config, catalog *registers.Map) func(context.Context) diagreport.Finding {
 	reg := catalog.FindByMQTT("serial_no")
 	if reg == nil || !reg.IsModbus() {

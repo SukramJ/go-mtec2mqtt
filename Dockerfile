@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-mtec2mqtt Authors.
 # Multi-stage build for go-mtec2mqtt.
 #
 # CGO is disabled so the resulting binary is statically linked against
@@ -48,6 +49,7 @@ WORKDIR /app
 # the daemon's locator picks it up via os.Executable.
 COPY --from=builder /out/mtec2mqtt /out/mtec-util /app/
 COPY --from=builder /src/registers.yaml /src/config-template.yaml /app/
+COPY --from=builder /src/LICENSE /src/LICENSE.registers /src/NOTICE.md /app/
 
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount so a `docker run -v

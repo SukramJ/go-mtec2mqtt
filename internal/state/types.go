@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package state holds the live, in-memory view of the inverter that the
 // optional web UI renders. The coordinator writes the latest processed
 // register values here on every poll cycle; the web layer reads
-// snapshots out for its REST and SSE endpoints.
+// snapshots out and turns them into go-bridgeui's contract
+// (internal/web).
 //
 // The package is a leaf: it imports only the standard library so both
 // the coordinator and the web server can depend on it without creating
-// an import cycle. The DTO types double as the JSON wire shapes the SPA
-// consumes — keep their `json` tags stable.
+// an import cycle.
 package state
 
 import "time"
@@ -18,7 +18,7 @@ import "time"
 // plus the inverter identity learned from the STATIC group. Values are
 // the processed (human-readable) forms the coordinator also publishes
 // over MQTT, kept as native Go types (numbers, strings, bools) so the
-// SPA can format them itself.
+// web UI can format them itself.
 type Snapshot struct {
 	Serial    string               `json:"serial"`
 	Firmware  string               `json:"firmware"`
@@ -59,7 +59,7 @@ type GroupHealth struct {
 	Count      int       `json:"count"`
 }
 
-// RegisterInfo is the catalog metadata the SPA needs to label values and
+// RegisterInfo is the catalog metadata the web UI needs to label values and
 // render edit controls for writable registers. Built from the register
 // catalog by the coordinator.
 type RegisterInfo struct {
@@ -94,7 +94,7 @@ type ConfigView struct {
 	RefreshTotal  int    `json:"refresh_total"`
 	EVCCEnable    bool   `json:"evcc_enable"`
 	Debug         bool   `json:"debug"`
-	// Language is the UI / HA display language ("en"/"de"). The SPA reads
+	// Language is the UI / HA display language ("en"/"de"). The web UI reads
 	// it to pick its translation bundle and locale.
 	Language string `json:"language"`
 }

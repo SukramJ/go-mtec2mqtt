@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package registers
 
@@ -66,7 +66,7 @@ const mqttWildcards = "+#\x00"
 // maxBITWords caps the word count of a BIT register. The coordinator
 // turns the decoder's binary string back into a bitmask via
 // strconv.ParseUint(..., 2, 64), so anything past 64 bits (4 words)
-// would silently degrade to "OK" — no fault would ever be reported.
+// would always read "Unknown" — no fault would ever be named.
 const maxBITWords = 4
 
 // mergeKey is YAML's merge-key indicator. yaml.Node.Decode resolves it
@@ -234,7 +234,7 @@ func parse(r io.Reader, source string) (*Map, []string, error) {
 		present, unknown := scanFields(valNode)
 
 		reg := &Register{Key: key}
-		// Defaults match init_register_map's OPTIONAL_PARAMETERS table.
+		// The defaults of an entry that names neither.
 		reg.Length = 1
 		reg.Scale = 1
 

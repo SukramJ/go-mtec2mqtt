@@ -1,0 +1,17 @@
+# path	work	reason
+*.md	-	a page has no head
+.gitattributes	-	a list of patterns
+AUTHORS	-	the list the heads name
+LICENSE	-	the licence text
+go.mod	-	written by the go command
+go.sum	-	written by the go command
+script/headercheck/*.tsv	-	a list a check reads
+.gitignore	-	a list of patterns
+.dockerignore	-	a list of patterns
+.claude/	-	configuration of a tool
+*.png	-	an image, made for this project
+registers.yaml	MTECmqtt	its own head names holder and licence; the catalogue is a work beside the program
+LICENSE.registers	-	the licence text of registers.yaml
+internal/hass/testdata/	MTECmqtt	written by the golden tests from registers.yaml (-update-golden)
+internal/coordinator/testdata/	MTECmqtt	written by the golden test from registers.yaml (-update-topics-golden)
+internal/web/i18n/*.json	-	JSON has no comments; the labels are written for this project

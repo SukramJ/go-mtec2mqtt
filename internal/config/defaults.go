@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package config
 
@@ -18,7 +18,7 @@ const (
 	// when MODBUS_SLAVE is absent. Before, an absent key left unit id 0 on
 	// the wire, which behind a Modbus-TCP-to-serial gateway is the
 	// broadcast address (Modbus Messaging on TCP/IP §4.4.1.2): no device
-	// answers and every call times out (go-modbus decision 15, api-20).
+	// answers and every call times out.
 	// An explicit 0 is kept.
 	DefaultModbusSlave byte = 247
 
@@ -47,8 +47,8 @@ const (
 
 	// DefaultHassUniqueIDIncludeSerial keeps existing installations
 	// unchanged on upgrade: folding the inverter serial into HA
-	// unique_ids / discovery topics is opt-in only, since flipping it on
-	// an existing install orphans the previously discovered entities
+	// unique_ids is opt-in only, since flipping it on an existing install
+	// orphans the previously discovered entities
 	// (see Config.HassUniqueIDIncludeSerial). Already equal to the bool
 	// zero value, so applyDefaults does not assign it — the constant
 	// exists to document the HASS_UNIQUE_ID_INCLUDE_SERIAL yaml key's
@@ -70,7 +70,7 @@ const (
 
 	// DefaultChargeActiveValue / DefaultDischargeActiveValue is the
 	// amperage the charge/discharge "active" switch writes when first
-	// switched on with no cached value. Matches a typical M-TEC inverter.
+	// switched on with no cached value.
 	DefaultChargeActiveValue    = 50
 	DefaultDischargeActiveValue = 50
 )

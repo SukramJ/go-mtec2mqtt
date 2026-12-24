@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -299,8 +299,8 @@ func TestMaintenanceIsRoutedByTheCommandRouter(t *testing.T) {
 		Shutdown:    func() { restarted <- struct{}{} },
 		// The test process has just started, and go-hamqtt v0.42.0
 		// refuses a restart within InstanceConfig.RestartLatch (30 s by
-		// default) of the start (HQ-P0-cmd-20); main.go keeps that
-		// default. No latch here, so the routing is what is tested.
+		// default) of the start; main.go keeps that default. No latch
+		// here, so the routing is what is tested.
 		RestartLatch: -1,
 		Logger:       slog.New(slog.DiscardHandler),
 	})
@@ -334,7 +334,7 @@ func TestMaintenanceIsRoutedByTheCommandRouter(t *testing.T) {
 // real client.
 func hassTransport(stub *stubMQTT) publisher.Transport { return hagomqtt.Split(stub, stub) }
 
-// TestAReadCutByShutdownIsNotAWarning: since go-modbus v0.3.0 (err-01) a
+// TestAReadCutByShutdownIsNotAWarning: since go-modbus v0.3.0 a
 // read cut short by the caller's context matches that context's error,
 // with the I/O error still wrapped. At shutdown that is not an inverter
 // fault and must not be logged as coordinator.read_failed; a read that

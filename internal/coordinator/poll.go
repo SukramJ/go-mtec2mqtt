@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -71,9 +71,8 @@ func (c *Coordinator) pollLoop(ctx context.Context, name string, group registers
 	}
 }
 
-// pollSecondary cycles GRID → INVERTER → BACKUP → BATTERY → PV on
-// every tick, one group per cycle. The round-robin spreads the read load
-// across the slow inverter Modbus stack without flooding it.
+// pollSecondary cycles GRID → INVERTER → BACKUP → BATTERY → PV on every tick,
+// one group per cycle, so the read load is spread over the ticks.
 func (c *Coordinator) pollSecondary(ctx context.Context, every time.Duration) error {
 	log := c.deps.Logger.With(slog.String("group", "secondary"))
 	log.Info("coordinator.poll_start",
@@ -122,9 +121,8 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 	if readErr != nil {
 		if endedByCaller(ctx, readErr) {
 			// Shutdown, not an inverter fault: go-modbus v0.3.0 reports a
-			// read cut by the caller's context as that context's error
-			// (go-modbus err-01), so it is neither a warning nor a
-			// reachability observation.
+			// read cut by the caller's context as that context's error,
+			// so it is neither a warning nor a reachability observation.
 			return
 		}
 		log.Warn("coordinator.read_failed", slog.String("err", readErr.Error()))

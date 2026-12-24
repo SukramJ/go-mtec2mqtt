@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -113,7 +113,7 @@ func TestEVCCPublishesMetersWithEVCCSigns(t *testing.T) {
 }
 
 // The web UI shows the profile as its own group, labelled and with units
-// through /api/registers.
+// through Registers.
 func TestEVCCInWebUI(t *testing.T) {
 	c, _, mqttStub, _ := buildEVCC(t, 257)
 	c.deps.Store = state.New()

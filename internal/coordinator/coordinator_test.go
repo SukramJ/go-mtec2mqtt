@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 package coordinator
 
@@ -620,7 +620,7 @@ func TestRunPublishesPseudoConsumptionAndAPIDate(t *testing.T) {
 
 	pubs := mqttStub.snapshotPublishes()
 	// consumption is a float (3500.0): a JSON number since 2.0.0, rounded
-	// to MQTT_FLOAT_FORMAT's precision rather than formatted by it.
+	// to the register's precision.
 	want := map[string]any{
 		"MTEC/status/MTEC-TEST-001/now_base/consumption": 3500.0,
 		"MTEC/status/MTEC-TEST-001/now_base/api_date":    "2026-05-25 14:30:45",
@@ -795,9 +795,8 @@ func TestTryInitFromStaticRejectsTopicUnsafeSerial(t *testing.T) {
 // stand in for: the birth must clear discoverySent and the republish pass
 // must set it again. A pass that never ran leaves it false, which is what
 // this catches. That the pass writes nothing when nothing changed is
-// asserted separately, by TestDiscoveryRepublishIsDeduplicated; that it
-// writes everything when something DID change is the same gate's other
-// direction, asserted here by mutating one entry's payload.
+// the library's own dedup (publisher.Runtime); that it writes when
+// something DID change is asserted here by mutating one entry's payload.
 func TestHASSBirthTriggersDiscoveryRepublish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, mqttStub, _ := buildDeps(t, true)

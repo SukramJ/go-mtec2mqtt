@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Copyright (C) 2026 SukramJ
+// Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package evcc is this bridge's side of the shared evcc profile — the
 // one MQTT surface go-keba2mqtt, go-mtec2mqtt and go-zendure2mqtt expose

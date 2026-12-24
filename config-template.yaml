@@ -1,113 +1,120 @@
-# M-TEC external MODBUS RTU server
-MODBUS_IP: 0.0.0.0 # IP address / hostname of "espressif" modbus server
-MODBUS_PORT: 502 # Port (usually no change required)
-MODBUS_SLAVE: 247 # Modbus slave / unit id (default 247 when omitted; usually no change required; the other common value is 252)
-MODBUS_TIMEOUT: 5 # Timeout for Modbus server (s)
+# SPDX-License-Identifier: MIT
+# Copyright (C) 2026 The go-mtec2mqtt Authors.
+#
+# Settings of go-mtec2mqtt. Copy this file to config.yaml and fill in
+# MODBUS_IP and MQTT_SERVER; the rest can stay.
+#
+# A line that starts with "# KEY:" shows the default of that key: remove the
+# "# " to change it. An environment variable MTEC_<KEY> (MTEC_MQTT_PASSWORD,
+# for example) wins over the file. Durations are whole seconds. A value
+# outside its range stops the daemon at start with a message naming the key.
 
-# MQTT settings
-# Credentials can also be provided via the MTEC_MQTT_LOGIN /
-# MTEC_MQTT_PASSWORD environment variables.
-MQTT_SERVER: localhost # MQTT server
-MQTT_PORT: 1883 # MQTT server port (default when omitted: 1883 plain, 8883 when MQTT_TLS is true)
-MQTT_LOGIN: "" # MQTT Login (override: env MTEC_MQTT_LOGIN)
-MQTT_PASSWORD: "" # MQTT Password (override: env MTEC_MQTT_PASSWORD)
-MQTT_TOPIC: mtec # Instance name, the first level of every topic (default: mtec).
-#                  The ONLY thing that keeps two instances on one broker apart:
-#                  two instances of this bridge (two inverters) need two names.
-# MQTT_MAINTENANCE: true     # mqtt-smarthome maintenance topics: <name>/maintenance/set/loglevel,
-#                            # .../set/restart and <name>/maintenance/stats. Anyone who may publish
-#                            # on the broker can use them; secure the broker with ACLs or set false.
-# MQTT_STATS_INTERVAL: 60    # Seconds between <name>/maintenance/stats; 0 = off
-# MQTT_TLS: false            # Connect via TLS (tls://) instead of plain TCP
-# MQTT_TLS_CA: ""            # PEM CA bundle to verify the broker against
-#                             # (replaces the system roots) — for a broker
-#                             # whose certificate your own CA issued.
-# MQTT_TLS_INSECURE: false   # DANGEROUS: skip broker certificate verification;
-#                             # only takes effect when MQTT_TLS is true. Prefer
-#                             # MQTT_TLS_CA. Never enable this against a broker
-#                             # you do not fully trust. Not together with
-#                             # MQTT_TLS_CA.
-# (MQTT_SSL / MQTT_SSL_INSECURE were renamed to MQTT_TLS / MQTT_TLS_INSECURE;
-#  a configuration that still sets them is refused.)
+# ---- Broker ---------------------------------------------------------------
 
-# Refresh interval  / override when needed
-# REFRESH_NOW: 10            # Refresh "now" data every N seconds
-# REFRESH_DAY: 300           # Refresh "day" statistic every N seconds
-# REFRESH_TOTAL: 300         # Refresh "total" statistic every N seconds
-# REFRESH_CONFIG: 30         # Refresh "config" data every N seconds
-# REFRESH_STATIC: 3600       # Refresh "static" data every N seconds
+MQTT_SERVER: localhost
+# Left out, the port follows MQTT_TLS: 1883 without it, 8883 with it.
+MQTT_PORT: 1883
+# Leave both empty for a broker that accepts anonymous clients.
+MQTT_LOGIN: ""
+MQTT_PASSWORD: ""
 
-# Home Assistant support
-HASS_ENABLE: false # Enable home assistant
-HASS_BASE_TOPIC: homeassistant # Basis MQTT topic of home assistant
-# Where Home Assistant announces itself (its MQTT birth message). Unset means
-# Home Assistant's default, homeassistant/status, whatever HASS_BASE_TOPIC
-# is. Set it only if you changed the birth topic in the MQTT integration's
-# options.
-# HASS_BIRTH_TOPIC: homeassistant/status
-HASS_BIRTH_GRACETIME: 15 # Give HASS some time to get ready after the birth message was received
-# Opt-in: fold the inverter serial number into every Home Assistant
-# entity's unique_id, so multiple inverters (multiple instances of this
-# daemon) can share one Home Assistant installation without their
-# entities colliding. Off by default, and the collision it prevents is
-# TOTAL rather than partial: two default-configured instances render the
-# same 100 entity identities. The discovery TOPIC is already per-inverter
-# since 1.10.0 (the device document is keyed on the serial), so the two
-# instances no longer overwrite each other's discovery messages -- what
-# still collides is the unique_ids inside them, which Home Assistant
-# binds to whichever device declared each one first. Set this on EVERY
-# instance, before upgrading. WARNING: flipping this on for an EXISTING installation
-# creates a brand-new set of unique_ids and orphans the previously
-# discovered entities — MQTT discovery has no migration path for a
-# unique_id change, so HA cannot rename the old entity, only discover
-# the new one; history and manual customisations on the old entity are
-# left behind. Only enable this before the first HA discovery, or be
-# prepared to manually re-apply customisations afterwards.
-# HASS_UNIQUE_ID_INCLUDE_SERIAL: false # (override: env MTEC_HASS_UNIQUE_ID_INCLUDE_SERIAL)
+# The name of this instance and the first level of all its topics
+# (<name>/status/..., <name>/set/...). Nothing else separates two instances on
+# one broker, so a second inverter needs a second name.
+MQTT_TOPIC: mtec
 
-# Optional device name. When set, it becomes the Home Assistant device name
-# (instead of the generic "MTEC EnergyButler") and is slugged into every
-# entity's entity_id seed, so HA seeds fresh entity_ids like
-# sensor.<device_name>_grid_power. Handy to tell multiple inverters apart.
-# The seed is the slugified English register name, never the localised
-# display name, so entity_ids
-# stay language-independent; only the display name follows
-# LANGUAGE. The entity unique_id is left unchanged, so enabling this on an
-# existing install does not orphan established entities — only newly created
-# ones pick up the nicer id. Leave empty to keep the previous behaviour. The
-# MQTT topic tree also stays keyed on the inverter serial regardless.
-# DEVICE_NAME: "" # e.g. "Wohnzimmer" (override: env MTEC_DEVICE_NAME)
+# Encrypt the connection. The certificate is checked against the system's
+# authorities, or against the PEM file in MQTT_TLS_CA if one is given.
+# MQTT_TLS_INSECURE switches that check off and leaves the connection open to
+# anyone who can intercept it; it cannot be combined with MQTT_TLS_CA.
+# MQTT_TLS: false
+# MQTT_TLS_CA: ""
+# MQTT_TLS_INSECURE: false
 
-# Web UI (optional status / health dashboard)
-# When enabled, the daemon serves a small embedded single-page app with
-# live status, health and the current register values, plus edit controls
-# for the writable registers. Off by default — the daemon stays a pure
-# MQTT bridge unless you opt in.
-WEB_ENABLE: false # Enable the embedded web UI
-WEB_BIND: 127.0.0.1:8080 # Listen address host:port (use 0.0.0.0:8080 for LAN access)
-WEB_USER: "" # HTTP Basic auth user (leave empty + WEB_PASSWORD empty to disable auth)
-WEB_PASSWORD: "" # HTTP Basic auth password (override: env MTEC_WEB_PASSWORD)
+# Topics under <name>/maintenance/ to change the log level, restart the daemon
+# and request a report. Everyone who may publish on the broker can use them:
+# restrict them with ACLs there, or switch them off here.
+# MQTT_MAINTENANCE: true
+# How often <name>/maintenance/stats is published; 0 = never.
+# MQTT_STATS_INTERVAL: 60
 
-# Localisation
-# Display language for the web dashboard and the friendly names of Home
-# Assistant entities. Entity_ids stay language-independent, so switching
-# language never re-creates HA entities. Options: 'en' (default), 'de'.
-LANGUAGE: en
+# ---- Inverter -------------------------------------------------------------
 
-# Charge / discharge "active" switches
-# Two extra Home Assistant switch entities ("Charge active" / "Discharge
-# active"). Turning one on writes the configured amperage to the charge/
-# discharge limit register; turning it off writes 0. The last active value
-# is remembered and restored on the next "on"; these settings are the
-# initial fallback. Plain numbers (the register's native unit, default 50).
+# Address of the inverter's Modbus TCP interface; 0.0.0.0 is a placeholder.
+MODBUS_IP: 0.0.0.0
+MODBUS_PORT: 502
+# The unit id. If the interface accepts the connection but no read is
+# answered, try 252.
+MODBUS_SLAVE: 247
+# How long one request may take, 1 to 600.
+MODBUS_TIMEOUT: 5
+
+# How often the registers are read. `mtec-util` lists which register is in
+# which group.
+# REFRESH_NOW: 10        # now_base each time; now_grid, now_inverter, now_backup,
+#                        # now_battery and now_pv in turn, one each time
+# REFRESH_CONFIG: 30     # settings
+# REFRESH_DAY: 300       # today's energy
+# REFRESH_TOTAL: 300     # energy since commissioning
+# REFRESH_STATIC: 3600   # serial number, firmware, equipment
+
+# What the "Charge active" and "Discharge active" switches write to the current
+# limit of the battery when they are switched on and the daemon has not seen
+# another limit since its start; off writes 0. In amperes, 1 to 6000.
 CHARGE_ACTIVE_VALUE: 50
 DISCHARGE_ACTIVE_VALUE: 50
 
-# General
-DEBUG: false # Set to True to get verbose debug messages
+# ---- Home Assistant -------------------------------------------------------
 
-# evcc (https://evcc.io): the shared evcc profile — grid, PV and battery
-# meters with evcc's signs and the battery mode command. See docs/evcc.md.
-# EVCC_ENABLE: false            # override: env MTEC_EVCC_ENABLE
-# EVCC_BATTERYMODE_TIMEOUT: 0   # s; return the battery to normal when hold/charge
-#                               # is not re-sent for this long (0 = off)
+# Announce the inverter to Home Assistant's MQTT integration.
+HASS_ENABLE: false
+# Must equal the discovery prefix set in that integration.
+HASS_BASE_TOPIC: homeassistant
+# Pause at the daemon's start before the entities are announced, 0 to 600. It
+# leaves a Home Assistant that boots at the same time room to come up.
+HASS_BIRTH_GRACETIME: 15
+# When Home Assistant reports itself online here, the entities are announced
+# again. It does not depend on HASS_BASE_TOPIC; change it only together with
+# the birth topic in Home Assistant.
+# HASS_BIRTH_TOPIC: homeassistant/status
+
+# Name of the inverter in Home Assistant, "MTEC EnergyButler" when empty. New
+# entities also get it in their entity_id (sensor.<name>_grid_power). Entities
+# that already exist keep their entity_id and history.
+# DEVICE_NAME: ""
+
+# Put the inverter's serial number into the unique_id of every entity. Needed
+# on EVERY instance as soon as two of them feed one Home Assistant, because
+# their entities otherwise share the same ids. Decide before the first start:
+# Home Assistant treats a changed unique_id as a new entity, and the old one
+# stays behind with its history and settings.
+# HASS_UNIQUE_ID_INCLUDE_SERIAL: false
+
+# Names of the entities and of the web page: en or de. Topics and entity_ids do
+# not depend on it.
+LANGUAGE: en
+
+# ---- Web page -------------------------------------------------------------
+
+# Live values, state of the connections and the writable registers in a
+# browser.
+WEB_ENABLE: false
+# The default is reachable from this machine only; 0.0.0.0:8080 opens it to the
+# network. Set a user and a password then: the page can change settings of the
+# inverter. Either both are set or neither.
+WEB_BIND: 127.0.0.1:8080
+WEB_USER: ""
+WEB_PASSWORD: ""
+
+# ---- evcc -----------------------------------------------------------------
+
+# Topics for the charging controller evcc (https://evcc.io): grid, PV and
+# battery meters and the battery mode. docs/evcc.md has the evcc side.
+# EVCC_ENABLE: false
+# Back to normal battery operation when evcc has not repeated "hold" or
+# "charge" for this long; 0 = wait for evcc.
+# EVCC_BATTERYMODE_TIMEOUT: 0
+
+# ---- Log ------------------------------------------------------------------
+
+DEBUG: false
