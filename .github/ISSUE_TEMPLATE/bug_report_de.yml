@@ -64,7 +64,7 @@ body:
       required: true
     attributes:
       label: Version von go-mtec2mqtt
-      placeholder: 4.4.0
+      placeholder: 4.5.0
       description: >-
         `mtec2mqtt --version`, die Add-on-Version in Home Assistant oder die Zeile
         `mtec2mqtt.boot` am Anfang des Logs.

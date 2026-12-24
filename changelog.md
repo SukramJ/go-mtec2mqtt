@@ -1,4 +1,4 @@
-# Unreleased
+# Version 4.5.0 (2026-12-24)
 
 ## Fixed
 
@@ -53,6 +53,10 @@
   this bridge checked against the code and corrected, among them the add-on
   page's upgrade notes: coming from a release before 2.0, run 2.2.0 once
   first.
+- Library updates: go-bridgeui v0.7.1: a diagnostic report that could not be
+  written to disk opens all the same, and the page gives the right advice for a
+  command the bridge cannot route and for a finished recording;
+  go-hamqtt v0.45.1, go-ha-catalog v0.6.2, go-mqtt v1.9.2, go-modbus v0.4.1.
 
 ## Added
 
