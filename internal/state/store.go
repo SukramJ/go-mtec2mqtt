@@ -14,7 +14,7 @@ import (
 //
 // Writes happen on the poll goroutines (one per group); reads happen on
 // HTTP handler goroutines. A single RWMutex guards everything; the data
-// volume is tiny (a few hundred values) so contention is a non-issue.
+// volume is tiny (about a hundred values) so contention is a non-issue.
 type Store struct {
 	mu        sync.RWMutex
 	serial    string
@@ -22,7 +22,7 @@ type Store struct {
 	equipment string
 	groups    map[string]GroupView
 
-	// subs holds one buffered channel per active SSE subscriber. A
+	// subs holds one buffered channel per active subscriber. A
 	// change coalesces into a single pending wakeup per subscriber
 	// (buffer of 1 + non-blocking send), so a burst of group updates
 	// never blocks a poll goroutine on a slow client.

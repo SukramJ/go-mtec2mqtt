@@ -124,11 +124,10 @@ type Deps struct {
 	// that cannot be worked around: [publisher.Runtime.Will] has to be read
 	// BEFORE the MQTT client is constructed, because the Last Will is part
 	// of CONNECT. Having the runtime state the will is what makes the topic
-	// the broker writes "offline" to and the topic every one of the 100
-	// entities names as its availability source provably one string — a
-	// will no entity references is the measured defect of two sibling
-	// bridges, where a hard crash leaves every entity available forever,
-	// showing the last value it ever saw. Every runtime the factory returns
+	// the broker writes 0 to and the topic every one of the 100
+	// entities names as its availability source provably one string — with
+	// a will no entity references, a hard crash leaves every entity
+	// available forever, showing the last value it ever saw. Every runtime the factory returns
 	// answers Will() identically, because the answer is derived from the
 	// [publisher.Config] and from nothing else.
 	NewHARuntime func() *publisher.Runtime
@@ -195,11 +194,11 @@ type Deps struct {
 //
 // It has to be SAID, and that is the trap this constant exists to close.
 // [publisher.QoS]'s zero value is QoSUnset, which resolves to QoS 1 —
-// so a StateConfig that simply omitted the field would have tripled this
-// bridge's broker traffic silently, with a broker capture as the only
-// evidence. [publisher.QoSAtMostOnce] is deliberately 0x80, outside the
-// wire's 0-2 range, precisely so "unset" and "deliberately at most once"
-// cannot be written the same way.
+// so a StateConfig that simply omitted the field would silently have put
+// every state publish at QoS 1, a PUBACK for each.
+// [publisher.QoSAtMostOnce] is deliberately 0x80, outside the wire's 0-2
+// range, precisely so "unset" and "deliberately at most once" cannot be
+// written the same way.
 //
 // Changing it is its own release with its own changelog line.
 const StateQoS = publisher.QoSAtMostOnce
@@ -222,8 +221,8 @@ func HARuntimeConfig(cfg *config.Config, logger *slog.Logger) publisher.Config {
 	return publisher.Config{
 		Prefix: cfg.HASSBaseTopic,
 		// Empty is go-hamqtt's default, homeassistant/status: Home
-		// Assistant's default birth topic whatever the discovery prefix
-		// (go-hamqtt decision 72). HASS_BIRTH_TOPIC only when the operator
+		// Assistant's default birth topic whatever the discovery prefix.
+		// HASS_BIRTH_TOPIC only when the operator
 		// changed it in the MQTT integration. The coordinator's birth
 		// subscription reads it back through Runtime.BirthTopic.
 		BirthTopic: cfg.HASSBirthTopic,
@@ -262,11 +261,11 @@ type Coordinator struct {
 	// serialNo/firmware/equipmentInfo are only accessed on the Run
 	// goroutine; topicBase is additionally read from the MQTT dispatch
 	// goroutine (onMessage) while Run may still be writing it, so it is
-	// stored atomically — use loadTopicBase to read it.
+	// stored atomically — use loadTopicParts to read it.
 	serialNo      string
 	firmware      string
 	equipmentInfo string
-	topicBase     atomic.Value // string
+	topicBase     atomic.Value // topicParts
 
 	// startedAt stamps construction so the web health view can report
 	// uptime. Set from Deps.Now in New.
@@ -303,9 +302,9 @@ type Coordinator struct {
 
 	// hassStatusTopic caches the topic Home Assistant announces its
 	// birth on — the runtime's [publisher.Runtime.BirthTopic],
-	// `homeassistant/status` whatever HASS_BASE_TOPIC is (go-hamqtt
-	// v0.42.0, decision 72) — so the message handler can compare topic
-	// strings without rebuilding it on every inbound publish.
+	// `homeassistant/status` whatever HASS_BASE_TOPIC is, unless
+	// HASS_BIRTH_TOPIC names another — so the message handler can compare
+	// topic strings without rebuilding it on every inbound publish.
 	hassStatusTopic string
 
 	// virtualByKey indexes the synthetic switches by their MQTT key for
@@ -431,12 +430,11 @@ func New(d Deps) *Coordinator {
 //
 //  1. Modbus connect (synchronous, retried with bounded backoff until
 //     it succeeds or ctx is cancelled)
-//  2. Subscribe to the HASS status topic when HA discovery is enabled
-//     and wait HASS_BIRTH_GRACETIME for an "online" message
+//  2. Subscribe to the command topics and, with HA discovery enabled,
+//     Home Assistant's birth topic, then wait HASS_BIRTH_GRACETIME
 //  3. Read the STATIC register group to learn the inverter's serial
 //     number, firmware version and equipment code
-//  4. Build + publish HA discovery payloads (when enabled) and
-//     subscribe to every writable entity's /set topic
+//  4. Build and publish the HA discovery document (when enabled)
 //  5. Spawn the per-group polling goroutines plus the write-queue
 //     drainer; block until ctx is cancelled
 //  6. Disconnect cleanly
@@ -842,9 +840,9 @@ func (c *Coordinator) enqueueWrite(req writeReq) error {
 	return ErrWriteQueueFull
 }
 
-// waitForHASSBirth subscribes to the HA status topic and sleeps the
-// configured gracetime so HA — if it's coming up alongside the
-// daemon — has time to announce itself before we publish discovery.
+// waitForHASSBirth sleeps the configured gracetime so HA — if it's coming
+// up alongside the daemon — is ready before we publish discovery. A birth
+// message that arrives meanwhile does not shorten it.
 func (c *Coordinator) waitForHASSBirth(ctx context.Context) {
 	c.deps.Logger.Info("coordinator.hass_birth_wait",
 		slog.Duration("for", c.deps.Cfg.HASSBirthGracetimeDuration()))
@@ -1069,10 +1067,9 @@ func (c *Coordinator) publishDiscovery(ctx context.Context) {
 // broker at all, asked before the publish rather than found out by it.
 //
 // go-mqtt enforces the CONNACK Maximum Packet Size the broker advertised
-// and refuses a larger publish locally. The document is ~100 KB and every
-// surveyed broker default accommodates it (mosquitto unlimited, EMQX 1 MB,
-// AWS IoT 128 KB), but a hardened `max_packet_size 65535` does not, and
-// the operator should read why rather than find the entities missing.
+// and refuses a larger publish locally. The document of the shipped
+// catalogue is ~76 KB, so a broker limited to 65535 bytes does not take it,
+// and the operator should read why rather than find the entities missing.
 //
 // A broker that advertises no limit, an MQTT 3.1.1 link, and a composition
 // root that wires no hooks all answer "unknown", which skips the check. The
@@ -1252,7 +1249,7 @@ func (c *Coordinator) dispatchWriteRetrying(ctx context.Context, req writeReq) e
 }
 
 // endedByCaller reports whether err is ctx ending rather than a Modbus
-// fault. Since go-modbus v0.3.0 (err-01) a call cut short by the caller's
+// fault. Since go-modbus v0.3.0 a call cut short by the caller's
 // context matches context.Canceled or context.DeadlineExceeded, and those
 // are tested before anything else: the I/O error stays wrapped, so such an
 // error can also match os.ErrDeadlineExceeded, which alone means the
@@ -1467,8 +1464,8 @@ func (c *Coordinator) publishDeviceOnline(ctx context.Context, up bool) {
 
 // PublishOffline marks this daemon unavailable on a clean shutdown. The
 // Last Will only fires on an ungraceful disconnect, so a graceful
-// DISCONNECT must announce offline explicitly or the retained status
-// stays "online" for a daemon that is gone.
+// DISCONNECT must announce offline explicitly or the retained
+// `<name>/connected` stays at 1 or 2 for a daemon that is gone.
 func (c *Coordinator) PublishOffline(ctx context.Context) {
 	if err := c.ha().AnnounceOffline(ctx); err != nil {
 		c.deps.Logger.Warn("coordinator.offline_failed", slog.String("err", err.Error()))

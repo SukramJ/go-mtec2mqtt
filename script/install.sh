@@ -6,8 +6,8 @@
 #
 # Downloads a release tarball from GitHub, verifies its SHA-256
 # checksum, installs the binaries under /opt/go-mtec2mqtt, creates a
-# dedicated `mtec` system user, runs an interactive wizard for the
-# three config fields that have no usable default, and registers a
+# dedicated `mtec` system user, runs an interactive wizard for three
+# config fields (MODBUS_IP, MQTT_SERVER, HASS_ENABLE), and registers a
 # hardened systemd service.
 #
 # Designed for the curl|bash idiom:

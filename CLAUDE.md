@@ -4,7 +4,7 @@
 
 **go-mtec2mqtt** is a pure-Go daemon that bridges an **M-TEC Energybutler**
 (hybrid PV / battery inverter, GEN3) to an **MQTT broker**, with optional
-**Home Assistant** MQTT auto-discovery. It polls 90+ registers over Modbus
+**Home Assistant** MQTT auto-discovery. It polls 86 registers over Modbus
 TCP, publishes raw and computed pseudo-registers (`consumption`,
 `autarky_rate_*`, `own_consumption_*`, `api_date`) to MQTT, and writes back
 config/select/switch changes from Home Assistant to the inverter. It began
@@ -27,8 +27,11 @@ reference for behaviour.
   Go source file starts with:
   ```go
   // SPDX-License-Identifier: MIT
-  // Copyright (C) 2026 SukramJ
+  // Copyright (C) 2026 The go-mtec2mqtt Authors.
   ```
+  A file with a portion of another project names it on the second line;
+  the rules are in [docs/provenance.md](./docs/provenance.md), and
+  `go test ./script/headercheck` checks them with the notices in NOTICE.md.
   The register catalogue `registers.yaml` is **LGPL-3.0-or-later**
   ([LICENSE.registers](./LICENSE.registers), [NOTICE.md](./NOTICE.md)):
   it derives from Christian Rödel's `croedel/MTECmqtt`, is loaded from the
@@ -41,7 +44,7 @@ reference for behaviour.
 - **Dependencies are deliberately minimal**: `golang.org/x/sync`
   (errgroup), `gopkg.in/yaml.v3`, and `sukramj.dev/go-mqtt`
   (the shared MQTT client extracted from `openccu-loom`, MIT — MQTT 5.0
-  by default, 3.1.1 selectable via `TCPConfig.ProtocolVersion`).
+  by default; no config key selects 3.1.1).
   The Modbus-TCP transport (MBAP codec + client) is the shared
   `sukramj.dev/go-modbus` module (MIT, zero dependencies), also
   used by go-keba2mqtt; `internal/modbus` keeps only the catalog-aware
@@ -244,6 +247,7 @@ internal/modbus/       catalog-aware Reader over sukramj.dev/go-modbus (transpor
 internal/hass/         Home Assistant discovery payload builder + topic functions
 internal/evcc/         the shared evcc profile: Derive (grid/pv/battery, evcc signs), battery modes, docs contract test
 internal/coordinator/  orchestration: poll loops, pseudo-registers, write queue, virtual/equipment logic, evcc battery mode, discovery publish
+internal/diag/         diagnostic reports: codes, classifier, unit-id probe, Modbus traffic
 internal/state/        thread-safe live-value cache (Store) shared between coordinator writers and web readers
 internal/web/          go-bridgeui adapter: the coordinator's state as the shared dashboard's contract, page layout + labels (i18n/)
 internal/version/      build-info package (Version/Commit/BuildDate, set via ldflags)
@@ -252,7 +256,7 @@ script/                install.sh (curl|bash installer), run.sh, extract-release
 docs/evcc.md            evcc integration incl. the evcc.yaml snippet (checked by internal/evcc/docs_test.go)
 registers.yaml          register catalog (operator-editable, not embedded — copied alongside the binary)
 config-template.yaml     annotated reference config
-.github/workflows/       ci.yml (lint/test/build), docker-build-push.yml, addon-image.yml, release-on-tag.yml, codeql.yml, dependabot-auto-merge.yml
+.github/workflows/       ci.yml (lint/test/build/audit), docker-build-push.yml, addon-image.yml, release-on-tag.yml, codeql.yml, dependabot-auto-merge.yml
 ```
 
 The MQTT transport is not part of this tree: it comes from the external
@@ -274,7 +278,7 @@ make fmt-check      # fail if gofumpt would rewrite anything (CI gate)
 make lint           # golangci-lint run ./...
 make vuln           # govulncheck ./...
 make licenses       # go-licenses check, forbids GPL/AGPL/LGPL(reciprocal)/MPL deps
-make check          # vet + fmt-check + lint + test — the pre-commit/pre-push gate
+make check          # vet + fmt-check + lint + test — the local gate (no hook runs it)
 make docker         # build a tagged container image
 make release        # cross-compile linux/amd64, linux/arm64, darwin/arm64 archives into dist/
 make setup          # install gofumpt/goimports/golangci-lint/govulncheck/go-licenses + git hooks
@@ -292,7 +296,7 @@ etc. — no special test runner beyond `go test`.
   battery-mode semantics only in all three projects together.
 
 - **License header** on every `.go` file: `SPDX-License-Identifier: MIT`
-  + `Copyright (C) 2026 SukramJ`.
+  + `Copyright (C) 2026 The go-mtec2mqtt Authors.` (docs/provenance.md).
 - **Identity strings are API**: `unique_id` (`MTEC_<key>`, serial-scoped
   under HASS_UNIQUE_ID_INCLUDE_SERIAL), `default_entity_id` (slugified
   English name), device identifier (bare serial) and node id. Pinned by
@@ -314,8 +318,8 @@ etc. — no special test runner beyond `go test`.
   → coordinator → mqtt/hass/web, each as its own `internal/` package
   with colocated `_test.go` files.
 - **Modbus wire correctness is cross-checked** in go-modbus: its
-  `protocol` package ships byte-for-byte goldenfile vectors generated
-  from `pymodbus 3.13` (`protocol/testdata/cross_check.py`). Reader tests
+  `protocol` package ships hand-packed golden frames, compared byte for
+  byte with `pymodbus` (`protocol/testdata/cross_check.py`). Reader tests
   here run against `go-modbus/modbustest`.
 - **Dependency licensing is enforced by tooling**, not just policy —
   `make licenses` (`go-licenses check --disallowed_types=forbidden,
@@ -331,11 +335,11 @@ etc. — no special test runner beyond `go test`.
   every `changelog.md` entry must ALWAYS be mirrored into
   `addon/CHANGELOG.md` (the file Home Assistant renders in the add-on
   UI's Changelog tab) — keep the two changelog files identical.
-- **CI** (`.github/workflows/ci.yml`) runs three jobs: `lint` (go vet +
+- **CI** (`.github/workflows/ci.yml`) runs four jobs: `lint` (go vet +
   gofumpt check), `test` (matrix across ubuntu/macos/windows with the
   race detector), `build` (compiles both binaries and checks
-  `--version` banner). Separate workflows publish the Docker image, the
-  HA add-on image, and run CodeQL + Dependabot auto-merge.
+  `--version` banner), `audit` (govulncheck + go-licenses).
+  Separate workflows publish the Docker image, the HA add-on image, and run CodeQL + Dependabot auto-merge.
 
 ## When in Doubt
 

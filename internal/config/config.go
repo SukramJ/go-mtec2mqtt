@@ -34,9 +34,9 @@ const (
 // match the YAML keys 1:1 — grouping into sub-structs would force a
 // custom unmarshaller for what is otherwise a trivial yaml.v3 decode.
 //
-// Time-valued fields (Timeout / Refresh*) are time.Duration even
-// though the YAML stores plain seconds; the helpers in load.go widen
-// ints to durations during defaulting so callers never see raw ints.
+// Time-valued fields (Timeout / Refresh* / …Gracetime) hold the plain
+// seconds of the YAML; the …Duration methods return them as a
+// time.Duration.
 type Config struct {
 	// --- Modbus ---
 	ModbusIP      string `yaml:"MODBUS_IP"`
@@ -110,11 +110,11 @@ type Config struct {
 	DeviceName string `yaml:"DEVICE_NAME"`
 	// HassUniqueIDIncludeSerial is an opt-in: when true, the inverter's
 	// serial number is folded into every Home Assistant entity's
-	// unique_id and into the MQTT discovery topics, so multiple
-	// inverters (multiple instances of this daemon) can share one Home
-	// Assistant installation without their entities colliding. Off by
-	// default — existing single-inverter installs keep behaving exactly
-	// as before.
+	// unique_id, so multiple inverters (multiple instances of this
+	// daemon) can share one Home Assistant installation without their
+	// entities colliding. The discovery topic is keyed on the serial
+	// either way. Off by default — existing single-inverter installs keep
+	// behaving exactly as before.
 	//
 	// WARNING: flipping this to true on an EXISTING installation
 	// creates a brand-new set of unique_ids. The previously discovered

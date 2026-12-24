@@ -42,10 +42,7 @@ jobs:
         with:
           languages: go
           # Go's CodeQL extractor requires a real compile (build-mode: none
-          # is rejected for Go). autobuild runs the module's `go build`; the
-          # committed spa_dist/.gitkeep satisfies the `go:embed all:spa_dist`
-          # directive, so a fresh checkout builds without first building the
-          # SPA — the same assumption the `build` CI job already relies on.
+          # is rejected for Go). autobuild runs the module's `go build`.
           build-mode: autobuild
       - name: Perform CodeQL analysis
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6

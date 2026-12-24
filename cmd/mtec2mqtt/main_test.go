@@ -101,11 +101,10 @@ func TestFatalErr(t *testing.T) {
 //
 // The birth and the will used to be two literals in run(): a topic
 // string handed to mqtt.Will and the same string handed to a publish
-// helper. They agreed, and "they agree" is precisely the property two
-// sibling bridges failed to keep — their will's topic is referenced by no
-// published entity, so a hard crash writes "offline" where nothing reads
-// it and every entity stays available forever, showing the last value it
-// ever saw.
+// helper. They agreed, but nothing held them to it: with a will whose
+// topic no published entity references, a hard crash writes where nothing
+// reads it and every entity stays available forever, showing the last
+// value it ever saw.
 //
 // There is now one statement. publisher.Config takes the topic.Layout the
 // discovery side renders from and derives the status topic from its

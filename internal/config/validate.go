@@ -38,8 +38,7 @@ var allowedLanguages = map[string]bool{
 }
 
 // Validate checks the post-defaults config and returns a
-// [*ValidationError] aggregating every problem. On success, it also
-// caches the Go-side fmt verb for [Config.FormatFloat].
+// [*ValidationError] aggregating every problem.
 func Validate(c *Config) error {
 	var issues []string
 	add := func(format string, args ...any) {

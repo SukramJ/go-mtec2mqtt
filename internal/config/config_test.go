@@ -84,7 +84,7 @@ func TestLoadKeepsExplicitZeroGracetime(t *testing.T) {
 	})
 }
 
-// Reproduction for the zero-value/case-sensitivity findings: an
+// Zero value and key case: an
 // explicit REFRESH_NOW: 0 (0 is out of Validate's 1..3600 range) must
 // surface as a validation error, not be silently replaced by the
 // nonzero default — regardless of the YAML key's case.
@@ -116,8 +116,7 @@ func TestLoadExplicitZeroRefreshNowIsValidationError(t *testing.T) {
 	})
 }
 
-// Reproduction for the zero-value finding on CHARGE_ACTIVE_VALUE /
-// DISCHARGE_ACTIVE_VALUE: both require >= 1 (see validate.go), so an
+// CHARGE_ACTIVE_VALUE / DISCHARGE_ACTIVE_VALUE: both require >= 1 (see validate.go), so an
 // explicit 0 must surface as a validation error rather than being
 // silently replaced by the default of 50.
 func TestLoadExplicitZeroChargeActiveValueIsValidationError(t *testing.T) {
@@ -245,7 +244,7 @@ func TestEnvOverrideStringFieldsNotCoerced(t *testing.T) {
 	}
 }
 
-// Reproduction: a stray-whitespace env value like
+// A stray-whitespace env value like
 // `MTEC_MODBUS_PORT=" 502"` (e.g. from a systemd EnvironmentFile or a
 // shell export) must still coerce to the int 502 instead of falling
 // through to the string branch, which would only surface far later as
@@ -487,8 +486,8 @@ func TestMQTTTopicDefaultsToMtecAndKeepsAnExplicitValue(t *testing.T) {
 
 // TestModbusSlaveDefaultsTo247AndKeepsAnExplicitValue: an absent
 // MODBUS_SLAVE is the M-TEC unit id 247, not 0 — behind a serial gateway
-// unit 0 is the broadcast address, which nothing answers (go-modbus
-// decision 15, api-20). An explicit value, 0 included, is the operator's.
+// unit 0 is the broadcast address, which nothing answers. An explicit
+// value, 0 included, is the operator's.
 func TestModbusSlaveDefaultsTo247AndKeepsAnExplicitValue(t *testing.T) {
 	noSlave := strings.Replace(minimumYAML, "MODBUS_SLAVE: 247\n", "", 1)
 	c, err := Load(strings.NewReader(noSlave), nil)

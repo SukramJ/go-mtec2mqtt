@@ -8,10 +8,8 @@ import (
 	"testing"
 )
 
-// Vectors below mirror the equivalent paths in Python's
-// _decode_register. The Python implementation is the authoritative
-// reference for these formats — downstream MQTT consumers (HA, evcc)
-// rely on the exact string shape.
+// The vectors pin the string shape of each format: a consumer of the MQTT
+// values, and the firmware split in the coordinator, rely on it.
 
 func TestDecodeU16(t *testing.T) {
 	r := &Register{Type: DataU16, Length: 1}
@@ -95,7 +93,7 @@ func TestDecodeU32ScaledStillFloat(t *testing.T) {
 
 func TestDecodeS32SignExtension(t *testing.T) {
 	r := &Register{Type: DataS32, Length: 2}
-	// 0xFFFFFE0C == −500 (matches goldenfile fc03_resp_addr11000)
+	// 0xFFFFFE0C == −500 (the payload of go-modbus's fc03_resp_addr11000 vector)
 	v, err := Decode(r, []uint16{0xFFFF, 0xFE0C})
 	if err != nil || v.(int) != -500 {
 		t.Fatalf("S32 -500: got %v / %v", v, err)
@@ -123,8 +121,8 @@ func TestDecodeScalingProducesFloat(t *testing.T) {
 }
 
 func TestDecodeScaleOneStaysInt(t *testing.T) {
-	// Scale=1 must NOT be cast to float, else MQTT_FLOAT_FORMAT would
-	// fire on values that shouldn't have decimals.
+	// Scale=1 must NOT be cast to float: a whole number stays an integer
+	// on the wire.
 	r := &Register{Type: DataU16, Length: 1, Scale: 1}
 	v, _ := Decode(r, []uint16{42})
 	if _, ok := v.(int); !ok {

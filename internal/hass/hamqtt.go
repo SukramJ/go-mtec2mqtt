@@ -78,7 +78,7 @@ func NewLayout(name string) Layout {
 // They are fields rather than derivations of Key() because the two are
 // derived from two DIFFERENT catalog columns — unique_id from the short
 // mqtt key, default_entity_id from the English display name — which is
-// this bridge's own peculiarity among the six consumers and the reason
+// this bridge's own and the reason
 // [RenderContext] overrides both.
 type Entity struct {
 	hamodel.Basic

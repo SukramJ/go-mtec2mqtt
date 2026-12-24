@@ -22,6 +22,13 @@
 - **evcc battery mode `holddischarge`**: `battery/batterymode` publishes
   `holddischarge` instead of `hold`, evcc's name since 0.320. The command
   still accepts `hold` (and `1`/`2`/`3`).
+- **Heads and notices**: the heads of the files name "The go-mtec2mqtt
+  Authors" (`AUTHORS`); `NOTICE.md` lists what comes from another work,
+  `docs/provenance.md` has the rules and `script/headercheck` checks them.
+- **Comments and pages**: statements about the inverter, Home Assistant and
+  this bridge checked against the code and corrected, among them the add-on
+  page's upgrade notes: coming from a release before 2.0, run 2.2.0 once
+  first.
 
 ## Added
 

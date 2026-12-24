@@ -1,80 +1,68 @@
-# Notice — provenance and licensing
+# Notice: works and licences
 
-go-mtec2mqtt distributes two separately authored works under different
-licences: the **program** (MIT, [`LICENSE`](./LICENSE)) and the **register
-catalogue** `registers.yaml` (LGPL-3.0-or-later,
-[`LICENSE.registers`](./LICENSE.registers)). This file records where each
-came from and how that was established.
+This repository distributes two works under two licences: the **program**
+(MIT, [`LICENSE`](./LICENSE)) and the **register catalogue** `registers.yaml`
+(LGPL-3.0-or-later, [`LICENSE.registers`](./LICENSE.registers)).
 
-## Lineage
+The project goes back to Christian Rödel's
+[`croedel/MTECmqtt`](https://github.com/croedel/MTECmqtt), by way of
+[`SukramJ/aiomtec2mqtt`](https://github.com/SukramJ/aiomtec2mqtt). Christian
+Rödel reverse-engineered the inverter's Modbus interface and wrote the register
+catalogue this project uses. Thank you!
 
-The project traces back to Christian Rödel's
-[`croedel/MTECmqtt`](https://github.com/croedel/MTECmqtt) (LGPL-3.0), by way
-of [`sukramj/aiomtec2mqtt`](https://github.com/sukramj/aiomtec2mqtt). Christian
-Rödel did the original reverse engineering of the inverter's Modbus interface,
-including the register catalogue. That work is the foundation this project
-stands on, and it is gratefully acknowledged.
+## Works with portions in this tree
 
-## The program is an independent implementation
+### MTECmqtt — LGPL-3.0-or-later
 
-The Go source is not a translation of the Python original. Measured against
-`croedel/MTECmqtt`:
+MTECmqtt, Copyright 2024 Christian Rödel, LGPL-3.0-or-later
+([text](LICENSE.registers)).
 
-| | croedel/MTECmqtt | go-mtec2mqtt |
-| --- | ---: | ---: |
-| Files / lines of code | 9 Python / 1 166 | 28 Go / 6 737 |
-| Functions | 38 | 177 |
-| **Identically named functions** | | **5** |
+- Source: <https://github.com/croedel/MTECmqtt>, `src/mtecmqtt/registers.yaml`,
+  read at `71cdde40732e`.
+- Portions: `registers.yaml` — the selection of the registers, their order,
+  addresses, lengths, units and scales, and the English display names. The
+  golden files `internal/hass/testdata/*.json` and
+  `internal/coordinator/testdata/topics.json` are written by the tests from it
+  and carry its names and keys.
 
-The five shared names are `connect`, `initialize`, `readRegister`,
-`appendSensor` and `appendBinarySensor` — generic names for generic
-operations. The architectures do not correspond: this project separates
-`coordinator/`, `modbus/protocol/`, `state/`, `web/` and `hass/`, where the
-original has nine flat modules. No source, comment or structural sequence was
-carried across.
-
-Under § 69a(2) UrhG the ideas and principles underlying a program — including
-those underlying its interfaces — are not protected. What was reused is
-knowledge about the device, not expression. The program is therefore licensed
-on its own terms (MIT), by its own author.
-
-## The register catalogue is not independent
-
-`registers.yaml` is a different matter, and it is stated plainly rather than
-glossed over. Measured against `src/mtecmqtt/registers.yaml`:
+Compared entry by entry with the source:
 
 | | |
 | --- | --- |
-| Register keys present in both | **86 of 86** — none missing |
-| Display names identical word for word | **86 of 86** |
-| Ordering of the shared keys | **identical** |
+| Entries of the source that are here | 86 of 86 |
+| Display names identical | 86 of 86 |
+| Order of the shared entries | identical |
+| Length, unit, scale, writable flag, state class of the shared entries | identical |
 
-This project adds 8 further entries. Everything else — the selection, the
-arrangement, and the display names Christian Rödel chose — comes from the
-original. Those names are his wording, not the device's.
+What this project and aiomtec2mqtt changed or added (Copyright 2026 SukramJ,
+under the same licence): eight entries (`10008`, `10112`, `10114`, `52601`,
+`52603`, `53509`, `53511`, `53513`), the German display names, the signed type
+of the battery temperatures `33003`, `33009` and `33011`, the MQTT key of
+`33002`, the snake_case spelling of the groups, and some of the value labels,
+templates and Home Assistant component types.
 
-The catalogue therefore stays under LGPL-3.0-or-later with his copyright
-notice intact, and it is treated as a work in its own right rather than as
-part of the program.
+The program reads `registers.yaml` from the filesystem at run time. The file is
+not compiled into the binary: the one `go:embed` directive of this repository
+(`internal/web/web.go`) covers the web UI's labels under `internal/web/i18n/`.
+Another catalogue can be supplied without a rebuild (`--registers`).
 
-## How the two are kept apart
+## Go modules
 
-`registers.yaml` is read from the filesystem at run time. It is **not**
-compiled into the binary: the single `go:embed` directive in this repository
-covers the web UI's static assets (`internal/web/web.go`). A different
-catalogue can be supplied without rebuilding, and the compiled binary contains
-none of the catalogue's content.
+The binaries are built with the modules of [`go.mod`](./go.mod); no source of
+them is in this tree. Their licences are in the modules, and `make licenses`
+refuses a dependency under a reciprocal or forbidden licence.
 
-## Third-party components
-
-- **Pure-Go MQTT stack**: [`SukramJ/go-mqtt`](https://github.com/SukramJ/go-mqtt)
-  (MIT), a standalone module extracted from
-  [`SukramJ/openccu-loom`](https://github.com/SukramJ/openccu-loom) and pulled
-  in as a `go.mod` dependency. Its copyright notice lives in that module.
-- All further Go dependencies are permissive (MIT / BSD / Apache-2.0); see
-  [`go.mod`](./go.mod).
+| Module | Licence |
+| --- | --- |
+| `github.com/SukramJ/go-bridgeui` | MIT |
+| `sukramj.dev/go-ha-catalog` | MIT, its data tables Apache-2.0 |
+| `sukramj.dev/go-hamqtt` | MIT |
+| `sukramj.dev/go-modbus` | MIT |
+| `sukramj.dev/go-mqtt` | MIT |
+| `golang.org/x/sync` | BSD-3-Clause |
+| `gopkg.in/yaml.v3` | MIT and Apache-2.0 |
 
 ## Trademarks
 
 "M-TEC" and product names are trademarks of their respective owners. This
-project is independent and not endorsed by or affiliated with any of them.
+project is not affiliated with or endorsed by any of them.

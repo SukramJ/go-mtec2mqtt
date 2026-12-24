@@ -16,10 +16,9 @@ convention (see [MQTT topic layout](#mqtt-topic-layout)).
 
 ## Features
 
-- Reads 90+ registers from M-TEC Energybutler GEN3 inverters.
+- Reads 86 registers from M-TEC Energybutler GEN3 inverters.
 - Round-robin polling of secondary register groups (grid / inverter /
-  backup / battery / PV) so the inverter's slow Modbus stack stays
-  happy.
+  backup / battery / PV), which keeps the number of requests per poll low.
 - Computed pseudo-registers (`consumption`, `autarky_rate_*`,
   `own_consumption_*`, `api_date`) published alongside the raw values.
 - Home Assistant MQTT auto-discovery for sensor / binary_sensor /
@@ -40,9 +39,8 @@ convention (see [MQTT topic layout](#mqtt-topic-layout)).
 
 One-liner that downloads the latest release, verifies its checksum,
 installs the binaries under `/opt/go-mtec2mqtt`, creates a dedicated
-`mtec` service user, runs an interactive 3-question wizard for the
-config fields with no usable default (`MODBUS_IP`, `MQTT_SERVER`,
-`HASS_ENABLE`), and registers a hardened systemd unit:
+`mtec` service user, runs an interactive 3-question wizard
+(`MODBUS_IP`, `MQTT_SERVER`, `HASS_ENABLE`), and registers a hardened systemd unit:
 
 ```bash
 curl -sSfL https://raw.githubusercontent.com/SukramJ/go-mtec2mqtt/main/script/install.sh | sudo bash
@@ -243,7 +241,7 @@ can manage the daemon over MQTT:
 | `<name>/maintenance/report` | retained head of the newest diagnostic report (`id`, `kind`, `subject`, `model`, `trigger`, `start`, `end`, `outcome`, `code`, `responsibility`, `summary`), published when a report is kept — for a Home Assistant notification |
 
 ```yaml
-MQTT_MAINTENANCE: true       # false switches all three off
+MQTT_MAINTENANCE: true       # false switches all of them off
 MQTT_STATS_INTERVAL: 60      # seconds; 0 switches the stats off
 ```
 
@@ -483,7 +481,7 @@ they stay in memory. In a container, mount a volume and set
 ```bash
 make build           # compile both binaries into bin/
 make test            # full test suite with race detector
-make check           # vet + gofumpt + test (pre-push gate)
+make check           # vet + gofumpt + lint + test (pre-push gate)
 make docker          # build the container image
 ```
 
@@ -496,7 +494,11 @@ internal/config/     YAML loader + MTEC_* env overlay + validation
 internal/registers/  catalog loader, type-aware decoders, address clustering
 internal/modbus/     catalog-aware Reader over sukramj.dev/go-modbus
 internal/hass/       Home Assistant discovery payload builder
-internal/coordinator/orchestration: poll loops, pseudo-registers, write queue
+internal/evcc/       the shared evcc profile
+internal/coordinator/ orchestration: poll loops, pseudo-registers, write queue
+internal/diag/       diagnostic reports: codes, unit-id probe, Modbus traffic
+internal/state/      live values shared between the coordinator and the web UI
+internal/web/        adapter to the go-bridgeui dashboard, layout and labels
 internal/version/    build-info package
 ```
 
@@ -507,9 +509,11 @@ as a regular `go.mod` dependency.
 
 The Modbus-TCP transport is the shared
 [`sukramj.dev/go-modbus`](https://github.com/SukramJ/go-modbus) module
-(MIT, also used by go-keba2mqtt). Its MBAP codec ships with byte-for-byte
-goldenfile vectors generated from `pymodbus 3.13`, so wire-format
-correctness is anchored to a battle-tested reference.
+(MIT, also used by go-keba2mqtt). Its MBAP codec is tested against golden
+frames that are cross-checked byte for byte with `pymodbus`.
+
+[`docs/provenance.md`](./docs/provenance.md) says where the facts about the
+inverter and the files of this repository come from.
 
 Parts of go-mtec2mqtt are developed with agentic AI assistance, primarily
 [Claude Code](https://www.anthropic.com/claude-code). Submitted issues are
@@ -525,7 +529,7 @@ welcome under the [AI contribution policy](./AI_POLICY.md).
 |------------|-----------------------------------------------------------------|
 | Inverter   | M-TEC Energybutler GEN3. Potentially Wattsonic / Sunways / Daxtromn. |
 | Firmware   | V27.52.4.0 and newer (Modbus TCP on port **502**). Older firmware speaks Modbus RTU framing on port 5743, which this bridge does not. |
-| MQTT       | MQTT 5.0 by default (3.1.1 selectable via `TCPConfig.ProtocolVersion` for brokers that don't speak 5.0 yet), plain TCP (port 1883) or TLS (port 8883, `MQTT_TLS: true`, optional private CA via `MQTT_TLS_CA`). |
+| MQTT       | MQTT 5.0, plain TCP (port 1883) or TLS (port 8883, `MQTT_TLS: true`, optional private CA via `MQTT_TLS_CA`). |
 | Go         | 1.27+                                                           |
 
 ## Credit
@@ -536,7 +540,7 @@ welcome under the [AI contribution policy](./AI_POLICY.md).
 - Upstream Python ancestor:
   [croedel/MTECmqtt](https://github.com/croedel/MTECmqtt) by **Christian
   Rödel** (LGPL-3.0) — the original reverse-engineering work this project
-  builds on, including the register map. Thank you!
+  builds on, including the register catalogue. Thank you!
 - Pure-Go MQTT stack: [SukramJ/go-mqtt](https://github.com/SukramJ/go-mqtt)
   (MIT-licensed), a standalone module extracted from
   [SukramJ/openccu-loom](https://github.com/SukramJ/openccu-loom) and pulled
@@ -553,8 +557,7 @@ different licences:
 | **The program** — `cmd/`, `internal/`, the rest of the source tree | **MIT** | [LICENSE](./LICENSE) |
 | **The register catalogue** — `registers.yaml` | **LGPL-3.0-or-later** | [LICENSE.registers](./LICENSE.registers) |
 
-The program is an independent Go implementation, not a translation of the
-Python original. The catalogue — the Modbus register selection, ordering and
+The catalogue — the Modbus register selection, ordering and
 display names — derives from Christian Rödel's
 [`croedel/MTECmqtt`](https://github.com/croedel/MTECmqtt) and carries his
 copyright.
@@ -562,5 +565,5 @@ copyright.
 The program reads the catalogue from the filesystem at run time; it is not
 compiled into the binary, so the two remain separable.
 
-[`NOTICE.md`](./NOTICE.md) records the provenance of each part, including the
-measurements that establish where the boundary runs.
+[`NOTICE.md`](./NOTICE.md) records where the catalogue comes from, compared
+entry by entry.

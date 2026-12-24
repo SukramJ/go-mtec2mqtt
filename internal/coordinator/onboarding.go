@@ -58,7 +58,7 @@ func (o *Onboarding) DeviceProfile(ctx context.Context, device string) (string, 
 // platform the builder does not emit, unknown when the inverter reported
 // a value its value items have no label for (value-unmapped). A polled
 // register without Home Assistant hints is curated too: registers.yaml
-// publishes it on MQTT only on purpose (owner decision 2026-12-19), so it
+// publishes it on MQTT only on purpose, so it
 // is no gap of the mapping. The computed pseudo-registers are the bridge's, not the device's, and are
 // left out.
 func (o *Onboarding) profile(rec *diagreport.Recorder) (string, diagreport.DeviceProfile) {

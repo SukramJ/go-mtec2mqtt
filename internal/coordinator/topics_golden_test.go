@@ -394,7 +394,7 @@ func TestSubscribeQoS(t *testing.T) {
 		"MTEC/maintenance/set/#": mqtt.QoS1,
 		// DiscoveryQoS — publisher.Config's QoS, which the library applies
 		// to the SupersedeObserved snapshot as well as to the publishes.
-		// Since go-hamqtt v0.42.0 (HQ-P1-peer-04) the snapshot window is
+		// Since go-hamqtt v0.42.0 the snapshot window is
 		// these two filters, which cover every config topic form, instead
 		// of "homeassistant/#".
 		"homeassistant/+/+/config":   mqtt.QoS0,

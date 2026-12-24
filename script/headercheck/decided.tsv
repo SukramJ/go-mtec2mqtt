@@ -1,1 +1,2 @@
 # path	work	what was read
+internal/registers/load_test.go	MTECmqtt	compares one type of registers.yaml with the source entry; no value or case taken

@@ -351,7 +351,7 @@ func TestPseudoBaseAcceptsWideIntegers(t *testing.T) {
 
 func TestPseudoBaseConsumptionClampedToZero(t *testing.T) {
 	// Inverter idle, grid feeding loads — inverter < grid → negative
-	// raw consumption must clamp to 0 (matches Python max(0, ...)).
+	// raw consumption must clamp to 0 (max(0, …)).
 	data := map[string]any{keyInverterAC: 0, keyGridPower: 100}
 	got, _ := PseudoRegisters("now_base", data, time.Now())
 	if got[keyConsumption] != 0.0 {
@@ -446,8 +446,8 @@ func TestPseudoDay(t *testing.T) {
 func TestPseudoTotalUsesDifferentKeys(t *testing.T) {
 	// Identical formulas, different input keys. The catalog mismatch
 	// between day ("Grid purchased energy (day)") and total ("Grid
-	// energy purchased (total)") was a real footgun in the Python
-	// port — this test pins both bucket plumbings.
+	// energy purchased (total)") is easy to miss — this
+	// test pins both bucket plumbings.
 	data := map[string]any{
 		keyPVTotal:               100.0,
 		keyGridPurchaseTotal:     20.0,

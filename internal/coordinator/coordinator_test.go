@@ -620,7 +620,7 @@ func TestRunPublishesPseudoConsumptionAndAPIDate(t *testing.T) {
 
 	pubs := mqttStub.snapshotPublishes()
 	// consumption is a float (3500.0): a JSON number since 2.0.0, rounded
-	// to MQTT_FLOAT_FORMAT's precision rather than formatted by it.
+	// to the register's precision.
 	want := map[string]any{
 		"MTEC/status/MTEC-TEST-001/now_base/consumption": 3500.0,
 		"MTEC/status/MTEC-TEST-001/now_base/api_date":    "2026-05-25 14:30:45",

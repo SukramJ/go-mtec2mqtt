@@ -93,7 +93,7 @@ func (c *Coordinator) Config() state.ConfigView {
 	}
 }
 
-// Registers returns catalog metadata so the SPA can label values and
+// Registers returns catalog metadata so the web UI can label values and
 // render edit controls for writable registers. Names and enum labels are
 // localised to the configured language; the synthetic charge/discharge
 // "active" switches are appended so the UI can render them too, and with
@@ -145,8 +145,8 @@ func (c *Coordinator) Registers() []state.RegisterInfo {
 // objects live for the process lifetime), so passing it straight into a
 // [state.RegisterInfo] would let any consumer of the web API mutate the
 // shared catalog. Copying here rather than in registers.Register keeps
-// the poll hot path allocation-free — this runs once per /api/registers
-// request.
+// the poll hot path allocation-free — this runs once per request of
+// the web UI's item list.
 func copyValueItems(items map[int]string) map[int]string {
 	if items == nil {
 		return nil

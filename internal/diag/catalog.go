@@ -6,8 +6,7 @@
 // classifier that reads a report's error into a code, the typed error data
 // of a step, the attempts that become connection reports, the Modbus
 // traffic a report shows, the unit-id probe, the environment every report
-// carries, and where the reports are kept. notes/diagreport-facts.md names
-// the signal behind every code.
+// carries, and where the reports are kept.
 package diag
 
 import "github.com/SukramJ/go-bridgeui/diagreport"

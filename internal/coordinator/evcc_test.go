@@ -113,7 +113,7 @@ func TestEVCCPublishesMetersWithEVCCSigns(t *testing.T) {
 }
 
 // The web UI shows the profile as its own group, labelled and with units
-// through /api/registers.
+// through Registers.
 func TestEVCCInWebUI(t *testing.T) {
 	c, _, mqttStub, _ := buildEVCC(t, 257)
 	c.deps.Store = state.New()

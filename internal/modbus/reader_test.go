@@ -199,8 +199,8 @@ func TestReadGroupPartialResultsOnClusterFailure(t *testing.T) {
 }
 
 // TestReadGroupStopsWhenTheCallersContextEnds: a group read whose
-// context has ended reports that context's error (go-modbus v0.3.0,
-// err-01) for the cluster it was on and does not try the remaining
+// context has ended reports that context's error (since go-modbus
+// v0.3.0) for the cluster it was on and does not try the remaining
 // clusters, which would fail the same way.
 func TestReadGroupStopsWhenTheCallersContextEnds(t *testing.T) {
 	catalog := buildCatalog(t)

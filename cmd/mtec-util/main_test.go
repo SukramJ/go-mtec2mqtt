@@ -120,8 +120,8 @@ func setEnvOnlyModbusConfig(t *testing.T, host string, port, timeoutSeconds int)
 	t.Setenv("MTEC_MQTT_TOPIC", "mtec")
 }
 
-// TestEnvOnlyConfigEnablesMenuWithoutConfigFile pins the fix for the
-// "mtec-util has no env-only fallback" finding: when no config.yaml is
+// TestEnvOnlyConfigEnablesMenuWithoutConfigFile pins the
+// env-only fallback: when no config.yaml is
 // found anywhere in the search path, mtec-util must fall back to a
 // pure MTEC_*-environment config — like the daemon's loadConfig — and
 // keep the read/write menu options enabled, instead of disabling them
@@ -150,8 +150,8 @@ func TestEnvOnlyConfigEnablesMenuWithoutConfigFile(t *testing.T) {
 	}
 }
 
-// TestEnvOnlyConfigLazilyConnectsOnReadOption pins the fix for the
-// "blocking connect before the menu is shown" finding: the Modbus dial
+// TestEnvOnlyConfigLazilyConnectsOnReadOption pins the lazy
+// connect: the Modbus dial
 // must not happen until a menu option that actually needs it runs, and
 // a one-line notice must appear right before it — MODBUS_TIMEOUT is
 // configurable up to 600s, and a silent multi-minute pause looks like

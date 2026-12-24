@@ -578,8 +578,8 @@ func TestLoadRealCatalog(t *testing.T) {
 }
 
 // TestCatalogTemperatureRegistersAreSigned pins the deliberate
-// divergence from the Python upstream: battery temperatures are signed.
-// Declared as U16 (as upstream does), −0.5 °C would be published as
+// divergence from the MTECmqtt catalogue: battery temperatures are signed.
+// Declared as U16 (as there), −0.5 °C would be published as
 // 6553.1 °C — a value HA happily records as a temperature spike.
 func TestCatalogTemperatureRegistersAreSigned(t *testing.T) {
 	m, _, err := Load("../../registers.yaml")

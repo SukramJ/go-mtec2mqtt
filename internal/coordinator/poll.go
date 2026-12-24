@@ -122,9 +122,8 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 	if readErr != nil {
 		if endedByCaller(ctx, readErr) {
 			// Shutdown, not an inverter fault: go-modbus v0.3.0 reports a
-			// read cut by the caller's context as that context's error
-			// (go-modbus err-01), so it is neither a warning nor a
-			// reachability observation.
+			// read cut by the caller's context as that context's error,
+			// so it is neither a warning nor a reachability observation.
 			return
 		}
 		log.Warn("coordinator.read_failed", slog.String("err", readErr.Error()))

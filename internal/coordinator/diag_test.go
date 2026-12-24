@@ -223,8 +223,8 @@ func TestWatchFeedsChanges(t *testing.T) {
 	}
 }
 
-// A known model whose every register is mapped — MQTT-only ones included
-// (owner decision 2026-12-19) — has no gap: the profile is ok, not
+// A known model whose every register is mapped — MQTT-only ones included,
+// which have no Home Assistant hints on purpose — has no gap: the profile is ok, not
 // device-partial.
 func TestDeviceProfileWithoutGapIsOK(t *testing.T) {
 	c, _, _, _ := buildDeps(t, true)

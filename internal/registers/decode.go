@@ -153,7 +153,7 @@ func formatBIT(raw []uint16, length int) string {
 }
 
 // formatDAT renders three registers as `YY-MM-DD HH:MM:SS`. The byte
-// layout matches the M-TEC inverter's `Inverter date` register pair:
+// layout matches the M-TEC inverter's `Inverter date` registers:
 //
 //	reg1 = year<<8 | month
 //	reg2 = day<<8  | hour
