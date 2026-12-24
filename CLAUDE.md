@@ -256,7 +256,7 @@ script/                install.sh (curl|bash installer), run.sh, extract-release
 docs/evcc.md            evcc integration incl. the evcc.yaml snippet (checked by internal/evcc/docs_test.go)
 registers.yaml          register catalog (operator-editable, not embedded — copied alongside the binary)
 config-template.yaml     annotated reference config
-.github/workflows/       ci.yml (lint/test/build/audit), docker-build-push.yml, addon-image.yml, release-on-tag.yml, codeql.yml, dependabot-auto-merge.yml
+.github/workflows/       ci.yml (lint/test/build/audit), docker-build-push.yml, addon-image.yml, release-on-tag.yml, codeql.yml, issue-guard.yml, dependabot-auto-merge.yml
 ```
 
 The MQTT transport is not part of this tree: it comes from the external

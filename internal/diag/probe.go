@@ -49,8 +49,8 @@ type Probe struct {
 	// Configured is MODBUS_SLAVE; it is tried first.
 	Configured byte
 	Timeout    time.Duration
-	// Address and Count are a register every Energybutler answers: the
-	// serial number of the STATIC group.
+	// Address and Count are the register to read: the serial number of the
+	// STATIC group, which the bridge needs at start anyway.
 	Address, Count uint16
 	// Dial builds the client for one unit id; nil means a go-modbus
 	// client on Host and Port.

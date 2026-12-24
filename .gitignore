@@ -1,43 +1,25 @@
-# If you prefer the allow list template instead of the deny list, see community template:
-# https://github.com/github/gitignore/blob/main/community/Golang/Go.AllowList.gitignore
-#
-# Binaries for programs and plugins
-*.exe
-*.exe~
-*.dll
-*.so
-*.dylib
-
-# Test binary, built with `go test -c`
+# make build, make release, make test-cover
+/bin/
+/dist/
+coverage.*
+*.out
 *.test
 
-# Code coverage profiles and other test artifacts
-*.out
-coverage.*
-*.coverprofile
-profile.cov
-
-# Dependency directories (remove the comment below to include it)
-# vendor/
-
-# Go workspace file
-go.work
-go.work.sum
-
-# Compiled output from `make build`
-/bin/
-
-# env file
-.env
-
-# Editor/IDE
-# .idea/
-# .vscode/
-/.idea
-# The operator's runtime config (developed from config-template.yaml) is
-# ignored, but NOT the Home Assistant add-on manifest of the same name.
+# The config the daemon reads, written from config-template.yaml. The add-on's
+# manifest has the same name and is tracked.
 config.yaml
 !/addon/config.yaml
 
-# Release artefacts from `make release`
-/dist/
+# Credentials of manual tests.
+*_cred
+*_cred.*
+*.cred
+.env
+.env.local
+
+# Settings of one developer's machine
+/.idea/
+/go.work
+/go.work.sum
+.claude/settings.local.json
+.DS_Store

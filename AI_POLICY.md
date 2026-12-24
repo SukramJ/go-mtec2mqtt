@@ -20,8 +20,8 @@ files**:
 1. the **unmodified debug log** covering the reproduction, with debug logging enabled (add-on
    option `debug: true`; otherwise `DEBUG: true` in config.yaml or `MTEC_DEBUG=true`), taken from
    the add-on's Log tab, `journalctl -u go-mtec2mqtt` or `docker logs mtec2mqtt`, and
-2. the **register values**: the output of `mtec-util`, menu option `3` (read register group) with
-   RETURN for all groups (binary or Docker image), or for the add-on, which does not ship
+2. the **register values**: the output of `mtec-util`, command `read all` (up to 4.4: menu
+   option `3` with RETURN; binary or Docker image), or for the add-on, which does not ship
    `mtec-util`, a dump of the bridge's MQTT topics (`<mqtt_topic>/#`).
 
 The one substitute for both files is the bridge's own **diagnostic report**, pasted unchanged

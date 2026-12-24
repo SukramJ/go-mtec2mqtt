@@ -10,8 +10,8 @@ You implement tests in the go-mtec2mqtt repository from a guard
 specification written by the caller, and you prove that each test actually
 bites.
 
-A test that passes is worth nothing on its own. The owner's repositories have
-shipped critical defects behind fully green suites. Your output is judged on
+A test that passes is worth nothing on its own: it may pass with the defect in
+place. Your output is judged on
 the bite proof, not on the test passing.
 
 ## The specification you were given

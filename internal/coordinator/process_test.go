@@ -102,18 +102,17 @@ func TestConvertCodeIntegerLookup(t *testing.T) {
 	}
 }
 
-// faultFlag1Items mirrors the hass_value_items of register 10112
-// (fault_flag_1) in registers.yaml verbatim. The keys are bit MASKS,
-// not bit positions — the whole point of the test below.
-var faultFlag1Items = map[int]string{
-	1:   "Mains Lost",
-	2:   "Grid Voltage Fault",
-	4:   "Grid Frequency Fault",
-	8:   "DCI Fault",
-	16:  "ISO Over Limitation",
-	32:  "GFCI Fault",
-	64:  "PV Over Voltage",
-	128: "Bus Voltage Fault",
+// faultItems labels each bit MASK with its value. The keys are masks, not bit
+// positions — the whole point of the test below.
+var faultItems = map[int]string{
+	1:   "mask-1",
+	2:   "mask-2",
+	4:   "mask-4",
+	8:   "mask-8",
+	16:  "mask-16",
+	32:  "mask-32",
+	64:  "mask-64",
+	128: "mask-128",
 }
 
 func TestConvertCodeBitFieldMaskSemantics(t *testing.T) {
@@ -125,28 +124,26 @@ func TestConvertCodeBitFieldMaskSemantics(t *testing.T) {
 		// 0x0001: the lowest bit is mask 1 — the very first fault the
 		// inverter can raise, and the one a position-based test happened
 		// to get right only by accident (1<<0 == 1).
-		{"single lowest bit", "0000000000000001", "Mains Lost"},
+		{"single lowest bit", "0000000000000001", "mask-1"},
 		// 0x0010 is mask 16, not "bit 16": the old 1<<code test looked at
 		// bit 16 of the field and reported nothing at all here.
-		{"single mid bit", "0000000000010000", "ISO Over Limitation"},
+		{"single mid bit", "0000000000010000", "mask-16"},
 		// 0x0080 → the highest mask this register defines.
-		{"highest defined mask", "0000000010000000", "Bus Voltage Fault"},
+		{"highest defined mask", "0000000010000000", "mask-128"},
 		// 0x0011 = masks 1 + 16, listed in ascending mask order.
-		{"two bits", "0000000000010001", "Mains Lost, ISO Over Limitation"},
+		{"two bits", "0000000000010001", "mask-1, mask-16"},
 		// 0x00FF → every defined fault at once, ascending.
-		{"all bits", "0000000011111111", "Mains Lost, Grid Voltage Fault, " +
-			"Grid Frequency Fault, DCI Fault, ISO Over Limitation, GFCI Fault, " +
-			"PV Over Voltage, Bus Voltage Fault"},
+		{"all bits", "0000000011111111", "mask-1, mask-2, mask-4, mask-8, mask-16, mask-32, mask-64, mask-128"},
 		// A bit the catalog has no label for: the register is faulty but
 		// there is nothing to name. Up to 2.0.0 this read "OK" — fail-open.
 		{"undocumented bit only", "0000000100000000", "Unknown"},
 		// Named bits are still listed when an unnamed one is set beside
 		// them; the unnamed rest goes to the warn line (decodeCode).
-		{"undocumented bit beside a named one", "0000000100000001", "Mains Lost"},
+		{"undocumented bit beside a named one", "0000000100000001", "mask-1"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := convertCode(tc.bits, faultFlag1Items); got != tc.want {
+			if got := convertCode(tc.bits, faultItems); got != tc.want {
 				t.Fatalf("convertCode(%q) = %q, want %q", tc.bits, got, tc.want)
 			}
 		})
@@ -159,20 +156,20 @@ func TestConvertCodeBitFieldMaskSemantics(t *testing.T) {
 // current protection event published as "OK".
 func TestConvertCodeBitFieldHighMask(t *testing.T) {
 	items := map[int]string{
-		2:     "Cells High Voltage Protection",
-		16384: "Ambient High Temperature Protection",
-		32768: "Leakage Current Protection",
+		2:     "mask-2",
+		16384: "mask-16384",
+		32768: "mask-32768",
 	}
-	if got := convertCode("1000000000000000", items); got != "Leakage Current Protection" {
+	if got := convertCode("1000000000000000", items); got != "mask-32768" {
 		t.Fatalf("0x8000 mask: %q", got)
 	}
-	if got := convertCode("1000000000000010", items); got != "Cells High Voltage Protection, Leakage Current Protection" {
+	if got := convertCode("1000000000000010", items); got != "mask-2, mask-32768" {
 		t.Fatalf("0x8002 mask combination: %q", got)
 	}
 	// A two-register (length: 2) BIT decode arrives as two space-joined
 	// 16-bit words; the flattened field keeps the low word's bits in
 	// place, so the same masks still match.
-	if got := convertCode("0000000000000000 1000000000000000", items); got != "Leakage Current Protection" {
+	if got := convertCode("0000000000000000 1000000000000000", items); got != "mask-32768" {
 		t.Fatalf("two-word field: %q", got)
 	}
 }
@@ -188,7 +185,7 @@ func TestConvertCodeAllZeroIsOK(t *testing.T) {
 // contract: if we cannot read the bit field (garbage, or wider than the
 // 64 bits ParseUint handles) we must not claim the inverter is fine.
 func TestConvertCodeUnparseableBitFieldIsUnknown(t *testing.T) {
-	items := map[int]string{1: "Mains Lost"}
+	items := map[int]string{1: "mask-1"}
 	tooWide := strings.Repeat("1", 80)
 	for _, in := range []string{tooWide, "not-binary", "012"} {
 		if got := convertCode(in, items); got != "Unknown" {
@@ -216,9 +213,9 @@ func TestProcessOneConvertsWithoutEnumDeviceClass(t *testing.T) {
 	bitReg := newRegister(10112, "fault_flag_1", func(r *registers.Register) {
 		r.Type = registers.DataBIT
 		r.Length = 2
-		r.HassValueItems = faultFlag1Items
+		r.HassValueItems = faultItems
 	})
-	if got := processOne(bitReg, "0000000000000000 0000000000010001", "en"); got != "Mains Lost, ISO Over Limitation" {
+	if got := processOne(bitReg, "0000000000000000 0000000000010001", "en"); got != "mask-1, mask-16" {
 		t.Errorf("BIT register without enum device class = %v", got)
 	}
 
@@ -271,8 +268,8 @@ func TestWireValue(t *testing.T) {
 	})
 	bits := newRegister(10112, "fault_flag_1", func(r *registers.Register) {
 		r.Type = registers.DataBIT
-		r.HassValueItems = map[int]string{1: "Mains Lost", 8: "DCI Fault"}
-		r.HassValueItemsDE = map[int]string{1: "Netzausfall", 8: "DCI-Fehler"}
+		r.HassValueItems = map[int]string{1: "mask-1", 8: "mask-8"}
+		r.HassValueItemsDE = map[int]string{1: "Maske-1", 8: "Maske-8"}
 	})
 	sw := newRegister(25100, "grid_inject_switch", func(r *registers.Register) {
 		r.HassComponentType = "switch"
@@ -295,7 +292,7 @@ func TestWireValue(t *testing.T) {
 		{"enum token", enum, 2, "Netzbetrieb", "on-grid"},
 		{"enum unmapped", enum, 9, "Unknown", "Unknown"},
 		{"bit field ok", bits, "0000000000000000", "OK", "OK"},
-		{"bit field set", bits, "0000000000001001", "Netzausfall, DCI-Fehler", "Mains Lost, DCI Fault"},
+		{"bit field set", bits, "0000000000001001", "Maske-1, Maske-8", "mask-1, mask-8"},
 		{"switch on", sw, 1, 1, true},
 		{"switch off", sw, 0, 0, false},
 		{"switch odd value", sw, 2, 2, false},
@@ -321,7 +318,7 @@ func TestPseudoBase(t *testing.T) {
 	now := time.Date(2026, 5, 25, 14, 30, 45, 0, time.UTC)
 	data := map[string]any{
 		keyInverterAC: 3000, // W from inverter
-		keyGridPower:  -500, // negative = exporting to grid
+		keyGridPower:  -500, // negative = importing from the grid
 	}
 	got, skipped := PseudoRegisters("now_base", data, now)
 	if got[keyConsumption] != 3500.0 {
@@ -350,8 +347,8 @@ func TestPseudoBaseAcceptsWideIntegers(t *testing.T) {
 }
 
 func TestPseudoBaseConsumptionClampedToZero(t *testing.T) {
-	// Inverter idle, grid feeding loads — inverter < grid → negative
-	// raw consumption must clamp to 0 (max(0, …)).
+	// Inverter at 0 and 100 W of export: the difference is negative and must
+	// clamp to 0 (max(0, …)).
 	data := map[string]any{keyInverterAC: 0, keyGridPower: 100}
 	got, _ := PseudoRegisters("now_base", data, time.Now())
 	if got[keyConsumption] != 0.0 {
@@ -534,18 +531,18 @@ func TestDecodeCodeReportsWhatItCannotMap(t *testing.T) {
 		val             any
 		label, unmapped string
 	}{
-		{"mapped code", 2, "Grid Voltage Fault", ""},
+		{"mapped code", 2, "mask-2", ""},
 		{"unmapped code", 7, "Unknown", "7"},
 		{"unmapped float code", 7.0, "Unknown", "7"},
 		{"not a code", true, "Unknown", "true"},
 		{"no bits", "0000000000000000 0000000000000000", "OK", ""},
-		{"named bits", "0000000000000000 0000000000000011", "Mains Lost, Grid Voltage Fault", ""},
+		{"named bits", "0000000000000000 0000000000000011", "mask-1, mask-2", ""},
 		{"unnamed bit alone", "0000000000000001 0000000000000000", "Unknown", "0x10000"},
-		{"unnamed beside named", "0000000000000001 0000000100000001", "Mains Lost", "0x10100"},
+		{"unnamed beside named", "0000000000000001 0000000100000001", "mask-1", "0x10100"},
 		{"unreadable", "01x", "Unknown", "01x"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			label, unmapped := decodeCode(tc.val, faultFlag1Items)
+			label, unmapped := decodeCode(tc.val, faultItems)
 			if label != tc.label || unmapped != tc.unmapped {
 				t.Errorf("decodeCode(%v) = (%q, %q), want (%q, %q)", tc.val, label, unmapped, tc.label, tc.unmapped)
 			}

@@ -297,8 +297,7 @@ func slot(serial string, r *registers.Register) hamodel.Slot {
 	return hamodel.Slot{Address: serial, Path: []string{string(r.Group), r.MQTT}}
 }
 
-// bind builds the state (and optionally command) bindings for a register.
-// Address is filled by [withDevice] once the serial is known.
+// readBinds is the state binding of a slot.
 func readBinds(s hamodel.Slot) []hamodel.Binding {
 	return []hamodel.Binding{{Role: hamodel.RoleState, Slot: s, Mode: hamodel.Read}}
 }
@@ -364,7 +363,7 @@ func bridgeAndDevice() hamodel.Availability {
 	}
 }
 
-// boolFields are the on/off payloads of every switch and binary sensor:
+// boolSensorFields and boolSwitchFields are the on/off payloads of every switch and binary sensor:
 // the plain booleans of mqtt-smarthome §5.1, which is what `val` carries
 // and what discovery.StatusBoolValueTemplate renders it as. The catalog's
 // hass_payload_on/off ("1"/"0") are the REGISTER's raw on and off values,

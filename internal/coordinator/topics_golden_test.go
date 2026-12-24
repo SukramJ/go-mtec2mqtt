@@ -72,8 +72,8 @@ func realTopicCoordinator(t *testing.T) (*Coordinator, *hass.Discovery, *stubMQT
 	if err != nil {
 		t.Fatalf("load catalog: %v", err)
 	}
-	// The shipped defaults an untouched deployment runs with: topic root
-	// "MTEC", discovery root "homeassistant", language "en".
+	// The add-on's defaults: topic root "MTEC" (the daemon's own is "mtec"),
+	// discovery root "homeassistant", language "en".
 	cfg, err := config.Load(strings.NewReader(`
 MODBUS_IP: 127.0.0.1
 MODBUS_PORT: 502
@@ -117,7 +117,7 @@ HASS_ENABLE: true
 	}
 	wirePlanes(t, &deps, mqttStub)
 	c := New(deps)
-	// What runStatic would have stored after the STATIC read. Every state
+	// What tryInitFromStatic would have stored after the STATIC read. Every state
 	// topic is keyed on it, exactly as in production.
 	c.topicBase.Store(topicParts{root: cfg.MQTTTopic, serial: goldenSerial})
 	// The device document, exactly as run() builds it after the STATIC
@@ -433,12 +433,9 @@ func TestStatePayloadsAreCanonical(t *testing.T) {
 // produce *no publish at all* on that topic, not a retained empty payload
 // that retracts the entity's last known value.
 //
-// The nil is injected at the reader, the only place a decode could ever
-// hand one up, and flows through processValues → processOne (which
-// preserves it) → formatValue (which renders "") exactly as it would in
-// production. Asserting it here rather than on formatValue alone is the
-// point: formatValue returning "" is correct; publishing that string is
-// not.
+// The nil is injected at the reader, the only place a decode could ever hand
+// one up, and flows through processValues and processOne, which preserves it,
+// to the publish step.
 func TestNilValueIsNotPublished(t *testing.T) {
 	c, _, stub, _ := realTopicCoordinator(t)
 

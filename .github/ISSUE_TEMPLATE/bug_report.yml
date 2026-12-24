@@ -105,8 +105,8 @@ body:
       label: Register values (file)
       placeholder: Drag-and-drop the file here.
       description: >-
-        Attach **as a file** either the output of `mtec-util`, menu option `3` (read register
-        group) with RETURN for all groups, e.g.
+        Attach **as a file** either the output of `mtec-util`, command `read all` (up to 4.4:
+        menu option `3` with RETURN); this works in every release:
         `printf '3\n\nx\n' | sudo mtec-util --config /etc/go-mtec2mqtt/config.yaml > mtec-registers.txt`
         (install.sh; Docker image:
         `printf '3\n\nx\n' | docker exec -i mtec2mqtt /app/mtec-util > mtec-registers.txt`), or,

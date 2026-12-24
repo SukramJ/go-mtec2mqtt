@@ -25,6 +25,17 @@
 - **Heads and notices**: the heads of the files name "The go-mtec2mqtt
   Authors" (`AUTHORS`); `NOTICE.md` lists what comes from another work,
   `docs/provenance.md` has the rules and `script/headercheck` checks them.
+  The release archives and the Docker and add-on images carry `NOTICE.md`
+  and `LICENSE.registers` beside `registers.yaml`.
+- **`mtec-util` is a console with commands**: `list`, `groups`, `read`, `get`
+  and `set` take their argument on the same line (`read all`,
+  `set 52601 30`) and ask for it when it is left out. The numbers `1` to `5`
+  and `x` still select the same functions, so a script that pipes them in
+  goes on; its output looks different (aligned columns instead of
+  semicolons). `set` shows the old value beside the new one before it asks,
+  and the register's value after the write.
+- **`config-template.yaml`** is regrouped and its comments are rewritten.
+  Keys and values are the same; an existing `config.yaml` needs no change.
 - **Comments and pages**: statements about the inverter, Home Assistant and
   this bridge checked against the code and corrected, among them the add-on
   page's upgrade notes: coming from a release before 2.0, run 2.2.0 once

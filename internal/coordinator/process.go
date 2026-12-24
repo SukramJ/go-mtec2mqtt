@@ -43,7 +43,7 @@ func processValues(catalog *registers.Map, raw map[string]any, lang string) map[
 }
 
 // processOne applies the single-register transformations. Exposed for
-// targeted tests; ProcessValues batches it across the whole group.
+// targeted tests; processValues batches it across the whole group.
 func processOne(reg *registers.Register, val any, lang string) any {
 	switch reg.Address {
 	case 10011:

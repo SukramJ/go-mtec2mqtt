@@ -212,6 +212,12 @@ install -m 0644 -o root -g root "${STAGE}/config-template.yaml" "${PREFIX}/confi
 install -m 0644 -o root -g root "${STAGE}/README.md"        "${PREFIX}/README.md"
 install -m 0644 -o root -g root "${STAGE}/LICENSE"          "${PREFIX}/LICENSE"
 install -m 0644 -o root -g root "${STAGE}/changelog.md"     "${PREFIX}/changelog.md"
+# Archives up to 4.4.0 do not have these two.
+for f in LICENSE.registers NOTICE.md; do
+	if [ -f "${STAGE}/${f}" ]; then
+		install -m 0644 -o root -g root "${STAGE}/${f}" "${PREFIX}/${f}"
+	fi
+done
 ok "binaries + assets installed"
 
 # Symlinks for PATH convenience — mtec-util in particular is more
@@ -356,7 +362,7 @@ ${GREEN}${BOLD}install complete${RESET} — go-mtec2mqtt ${VERSION} (linux/${ARC
 useful commands:
   systemctl status   ${SERVICE_NAME}
   journalctl -u      ${SERVICE_NAME} -f
-  mtec-util                                  # interactive register CLI
+  mtec-util                                  # register console
   sudo nano ${CONFIG_FILE}                   # edit MQTT credentials, intervals, …
   sudo systemctl restart ${SERVICE_NAME}     # after editing config
 EOF

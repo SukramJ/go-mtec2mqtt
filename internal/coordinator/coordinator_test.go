@@ -795,9 +795,8 @@ func TestTryInitFromStaticRejectsTopicUnsafeSerial(t *testing.T) {
 // stand in for: the birth must clear discoverySent and the republish pass
 // must set it again. A pass that never ran leaves it false, which is what
 // this catches. That the pass writes nothing when nothing changed is
-// asserted separately, by TestDiscoveryRepublishIsDeduplicated; that it
-// writes everything when something DID change is the same gate's other
-// direction, asserted here by mutating one entry's payload.
+// the library's own dedup (publisher.Runtime); that it writes when
+// something DID change is asserted here by mutating one entry's payload.
 func TestHASSBirthTriggersDiscoveryRepublish(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, mqttStub, _ := buildDeps(t, true)

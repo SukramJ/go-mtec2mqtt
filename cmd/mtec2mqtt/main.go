@@ -782,9 +782,9 @@ func beginStartup(reports *diagreport.Store) *diagreport.Recorder {
 	return reports.Begin(diagreport.KindStartup, diagreport.Begin{Trigger: "start", Global: true})
 }
 
-// unitProbe is the coordinator's unit-id probe: it reads the serial
-// number register, the one every Energybutler answers, under
-// MODBUS_SLAVE and the common unit ids (diag.ProbeUnits).
+// unitProbe is the coordinator's unit-id probe: it reads the serial number
+// register, which the bridge needs at start anyway, under MODBUS_SLAVE and the
+// common unit ids (diag.ProbeUnits).
 func unitProbe(cfg *config.Config, catalog *registers.Map) func(context.Context) diagreport.Finding {
 	reg := catalog.FindByMQTT("serial_no")
 	if reg == nil || !reg.IsModbus() {

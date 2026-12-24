@@ -71,9 +71,8 @@ func (c *Coordinator) pollLoop(ctx context.Context, name string, group registers
 	}
 }
 
-// pollSecondary cycles GRID → INVERTER → BACKUP → BATTERY → PV on
-// every tick, one group per cycle. The round-robin spreads the read load
-// across the slow inverter Modbus stack without flooding it.
+// pollSecondary cycles GRID → INVERTER → BACKUP → BATTERY → PV on every tick,
+// one group per cycle, so the read load is spread over the ticks.
 func (c *Coordinator) pollSecondary(ctx context.Context, every time.Duration) error {
 	log := c.deps.Logger.With(slog.String("group", "secondary"))
 	log.Info("coordinator.poll_start",

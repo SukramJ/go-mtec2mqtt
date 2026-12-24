@@ -124,9 +124,17 @@ current working directory.
 ./bin/mtec-util
 ```
 
-Lists the catalog, reads or writes a single register, or dumps every
-register in a group. Works without a Modbus connection for the
-listing options.
+A console with a handful of commands; `help` lists them:
+
+| Command | Effect |
+| --- | --- |
+| `list`, `groups` | the register catalog, whole or one table per group; needs no inverter |
+| `read [GROUP\|all]` | current values of a group, or of all |
+| `get [REGISTER]` | current value of the register at an address |
+| `set [REGISTER VALUE]` | write a register; it shows the old value and asks before it writes |
+
+A command asks for what is left out. It also takes its commands from a pipe:
+`echo "read all" | mtec-util > registers.txt`.
 
 ## Configuration
 
@@ -305,8 +313,9 @@ Old and new, side by side (`MTEC` as the configured name):
 
 The groups are snake_case (`now-base` → `now_base`, likewise `now_grid`,
 `now_inverter`, `now_backup`, `now_battery`, `now_pv`); a
-`registers.yaml` of your own that still says `now-base` keeps working and
-the daemon logs a catalog note at start.
+`registers.yaml` of your own that still says `now-base` needs the new
+spelling: since 3.0.0 the daemon refuses to start on the old one and names
+the rename.
 
 `<serial>` above is the inverter serial **as the inverter reports it**.
 `<node-id>` is not: it is that serial put through go-hamqtt's `topic.Slug`
@@ -481,7 +490,7 @@ they stay in memory. In a container, mount a volume and set
 ```bash
 make build           # compile both binaries into bin/
 make test            # full test suite with race detector
-make check           # vet + gofumpt + lint + test (pre-push gate)
+make check           # vet + gofumpt + lint + test, the local gate
 make docker          # build the container image
 ```
 

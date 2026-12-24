@@ -96,8 +96,7 @@ func TestFatalErr(t *testing.T) {
 	}
 }
 
-// TestWillIsTheRuntimesOwnStatement is what replaces the two
-// announceAvailability tests this daemon used to carry.
+// TestWillIsTheRuntimesOwnStatement: will and birth come from the one runtime.
 //
 // The birth and the will used to be two literals in run(): a topic
 // string handed to mqtt.Will and the same string handed to a publish
@@ -141,7 +140,7 @@ func TestWillIsTheRuntimesOwnStatement(t *testing.T) {
 			"Home Assistant that subscribes after the crash, which is exactly when it needs telling")
 	}
 	if mqtt.QoS(will.QoS) != mqtt.QoS0 {
-		t.Errorf("will qos = %v, want QoS0 — unchanged from every previous release", will.QoS)
+		t.Errorf("will qos = %v, want QoS0", will.QoS)
 	}
 	// The runtime derives the status topic from the Layout rather than
 	// taking a literal, and refuses a disagreement. Asserted because it is

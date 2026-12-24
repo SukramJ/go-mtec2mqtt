@@ -187,10 +187,8 @@ type Deps struct {
 // StateQoS is the delivery guarantee of every state publish this daemon
 // makes, stated rather than defaulted.
 //
-// QoS 0, unchanged: every release of this bridge has published its state
-// plane at QoS 0 (poll.go's publish call, pinned by
-// TestPublishQoSAndRetain), and changing the delivery guarantee of an
-// installed base on the wire is its own release.
+// QoS 0 (poll.go's publish call, pinned by TestPublishQoSAndRetain): changing
+// the delivery guarantee of an installed base on the wire is its own release.
 //
 // It has to be SAID, and that is the trap this constant exists to close.
 // [publisher.QoS]'s zero value is QoSUnset, which resolves to QoS 1 —
@@ -598,7 +596,7 @@ func (c *Coordinator) installInboundHandler(ctx context.Context) error {
 
 // checkCommandDisjoint refuses a boot in which anything this daemon
 // publishes would land inside its own command subscription and be echoed
-// straight back into [Coordinator.onCommand].
+// straight back into [Coordinator.onSet].
 //
 // It runs after the STATIC read because every state topic is keyed on the
 // serial.
@@ -674,7 +672,7 @@ func (c *Coordinator) retryWithBackoff(ctx context.Context, event string, fn fun
 // onMessage handles one delivery on the Home Assistant birth topic.
 //
 // It no longer routes commands: those arrive through
-// [publisher.CommandRouter] at [Coordinator.onCommand]. What is left is
+// [publisher.CommandRouter] at [Coordinator.onSet]. What is left is
 // the birth edge, which this daemon deliberately keeps rather than moving
 // onto publisher.Runtime.WatchBirth — see
 // [Coordinator.discoveryRepublisher].

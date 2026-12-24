@@ -69,6 +69,7 @@ FROM ${BUILD_FROM}
 # /app and make /app the WORKDIR below.
 COPY --from=builder /out/mtec2mqtt /usr/bin/mtec2mqtt
 COPY --from=builder /src/registers.yaml /app/registers.yaml
+COPY --from=builder /src/LICENSE /src/LICENSE.registers /src/NOTICE.md /app/
 
 # Run from /app so the default relative catalog path resolves; the daemon
 # itself otherwise needs no writable working directory.
@@ -84,7 +85,7 @@ EXPOSE 8080
 # Add-on image labels (BUILD_ARCH / BUILD_VERSION are build arguments; the
 # defaults keep manual builds from failing).
 ARG BUILD_ARCH=amd64
-ARG BUILD_VERSION=1.11.0
+ARG BUILD_VERSION=dev
 LABEL \
   io.hass.version="${BUILD_VERSION}" \
   io.hass.type="addon" \
