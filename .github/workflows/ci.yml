@@ -45,7 +45,7 @@ env:
   # red without a commit here — which is the point. The pin only removes
   # the other source of red: a tool release changing its own reachability
   # analysis or license classifier under an unrelated PR.
-  GOVULNCHECK_VERSION: "v1.8.0"
+  GOVULNCHECK_VERSION: "v1.11.0"
   GOLICENSES_VERSION: "v1.6.0"
 
 jobs:

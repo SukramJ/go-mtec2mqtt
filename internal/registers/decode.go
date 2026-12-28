@@ -54,13 +54,13 @@ func Decode(reg *Register, raw []uint16) (any, error) {
 		}
 		// int64, not int: on 32-bit GOARCHs (armv7 add-on image) an
 		// int is 32 bits wide and 0xFFFFFFFF would wrap to −1.
-		val = int64(uint32(raw[0])<<16 | uint32(raw[1]))
+		val = int64(uint32(raw[0])<<16 | uint32(raw[1])) //nolint:gosec // G602: length >= 2 and len(raw) >= length are checked above
 	case DataS32, DataI32:
 		if length < 2 {
 			return nil, fmt.Errorf("%w: %s requires length>=2, got %d",
 				ErrDecodeBounds, reg.Type, length)
 		}
-		val = signExtend32(uint32(raw[0])<<16 | uint32(raw[1]))
+		val = signExtend32(uint32(raw[0])<<16 | uint32(raw[1])) //nolint:gosec // G602: length >= 2 and len(raw) >= length are checked above
 	case DataBYTE:
 		return formatBYTE(raw[:length], length)
 	case DataBIT:
@@ -70,7 +70,7 @@ func Decode(reg *Register, raw []uint16) (any, error) {
 			return nil, fmt.Errorf("%w: DAT requires length>=3, got %d",
 				ErrDecodeBounds, length)
 		}
-		return formatDAT(raw[0], raw[1], raw[2]), nil
+		return formatDAT(raw[0], raw[1], raw[2]), nil //nolint:gosec // G602: length >= 3 and len(raw) >= length are checked above
 	case DataSTR:
 		return decodeSTR(raw[:length]), nil
 	default:
@@ -127,13 +127,13 @@ func formatBYTE(raw []uint16, length int) (string, error) {
 	case 2:
 		return fmt.Sprintf("%02d %02d  %02d %02d",
 			raw[0]>>8, raw[0]&0xFF,
-			raw[1]>>8, raw[1]&0xFF), nil
+			raw[1]>>8, raw[1]&0xFF), nil //nolint:gosec // G602: len(raw) >= length is checked above, length is 2 here
 	case 4:
 		return fmt.Sprintf("%02d %02d %02d %02d  %02d %02d %02d %02d",
 			raw[0]>>8, raw[0]&0xFF,
-			raw[1]>>8, raw[1]&0xFF,
-			raw[2]>>8, raw[2]&0xFF,
-			raw[3]>>8, raw[3]&0xFF), nil
+			raw[1]>>8, raw[1]&0xFF, //nolint:gosec // G602: len(raw) >= length is checked above, length is 4 here
+			raw[2]>>8, raw[2]&0xFF, //nolint:gosec // G602: as above
+			raw[3]>>8, raw[3]&0xFF), nil //nolint:gosec // G602: as above
 	default:
 		return "", fmt.Errorf("registers: unsupported BYTE length %d", length)
 	}
