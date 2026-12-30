@@ -45,10 +45,12 @@ func (o *Onboarding) check(device string) error {
 
 // DeviceProfile reads the inverter's profile from the last polls.
 func (o *Onboarding) DeviceProfile(ctx context.Context, device string) (string, diagreport.DeviceProfile, error) {
+	rec := diagreport.FromContext(ctx)
 	if err := o.check(device); err != nil {
+		o.c.identify(rec) // the report of a refusal has them too
 		return "", diagreport.DeviceProfile{}, err
 	}
-	model, p := o.profile(diagreport.FromContext(ctx))
+	model, p := o.profile(rec)
 	return model, p, nil
 }
 

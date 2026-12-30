@@ -8,16 +8,24 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/SukramJ/go-bridgeui/diagreport"
 	"sukramj.dev/go-hamqtt/publisher"
 	"sukramj.dev/go-mqtt"
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/config"
 	"github.com/SukramJ/go-mtec2mqtt/internal/coordinator"
 	"github.com/SukramJ/go-mtec2mqtt/internal/hass"
+	"github.com/SukramJ/go-mtec2mqtt/internal/state"
+	"github.com/SukramJ/go-mtec2mqtt/internal/web"
 )
 
 func discardLogger() *slog.Logger {
@@ -239,5 +247,81 @@ func TestPacketHooksAreTheClientsOwn(t *testing.T) {
 	maxPacket, _ = packetHooks(connectedClient{TCPClient: client, max: 65535})
 	if limit, known := maxPacket(); !known || limit != 65535 {
 		t.Errorf("maxPacket = %d, %v; want the CONNACK's 65535", limit, known)
+	}
+}
+
+// healthBackend answers the health route and nothing else.
+type healthBackend struct{ web.Backend }
+
+func (healthBackend) Health() state.Health { return state.Health{Status: "ok"} }
+
+// The healthcheck asks the page from the bridge's own address, which
+// WEB_ALLOWED_PEERS need not list.
+func TestHealthcheckWithAllowedPeers(t *testing.T) {
+	ts := httptest.NewUnstartedServer(nil)
+	defer ts.Close()
+	file := filepath.Join(t.TempDir(), "c.yaml")
+	if err := os.WriteFile(file, []byte("MODBUS_IP: 127.0.0.1\nMODBUS_PORT: 502\nMODBUS_TIMEOUT: 5\nMQTT_SERVER: localhost\nWEB_ENABLE: true\nWEB_BIND: "+
+		strings.Replace(ts.Listener.Addr().String(), "127.0.0.1", "0.0.0.0", 1)+"\nWEB_ALLOWED_PEERS: [192.0.2.1]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := loadConfig(file, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts.Config.Handler = web.New(webConfig(cfg), healthBackend{}).Handler()
+	ts.Start()
+	if code := runHealthcheck(file); code != 0 {
+		t.Errorf("exit %d, want 0", code)
+	}
+
+	cfg.WebBind = "192.168.1.5:8080"
+	if own := netip.MustParsePrefix("192.168.1.5/32"); !slices.Contains(webPeers(cfg), own) {
+		t.Errorf("peers %v lack the address in WEB_BIND, where the healthcheck asks from", webPeers(cfg))
+	}
+	cfg.WebAllowedPeers = nil
+	if got := webPeers(cfg); got != nil {
+		t.Errorf("peers without WEB_ALLOWED_PEERS = %v, want none, which means every address", got)
+	}
+}
+
+// The report of a start that a refused configuration ended quotes the refused
+// value; its public variant names neither the broker nor the account.
+func TestFailedStartReportNamesNoBroker(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MTEC_DATA_DIR", dir)
+	file := filepath.Join(dir, "c.yaml")
+	if err := os.WriteFile(file, []byte("MODBUS_IP: 192.0.2.7\nMODBUS_PORT: 502\nMODBUS_TIMEOUT: 5\nMQTT_SERVER: nas-keller\nMQTT_LOGIN: ottilie\n"+
+		"HASS_BIRTH_TOPIC: nas-keller/ottilie/#\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	capture := diagreport.NewCapture(slog.DiscardHandler, diagreport.CaptureOptions{Redactor: diagreport.NewRedactor()})
+	if err := run(file, "", slog.New(capture), &slog.LevelVar{}, capture); err == nil {
+		t.Fatal("the configuration was accepted")
+	}
+
+	store, err := diagreport.Open(diagreport.Options{Dir: filepath.Join(dir, "diagreports"), Capture: capture})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := store.List(diagreport.KindStartup)
+	if len(list) != 1 {
+		t.Fatalf("%d start reports, want 1", len(list))
+	}
+	r, err := store.Get(list[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	full, err := r.JSON(diagreport.Full)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"nas-keller", "ottilie"} {
+		if !strings.Contains(string(full), name) {
+			t.Errorf("the full report lacks %q, so this test shows nothing", name)
+		}
+		if strings.Contains(r.Issue(), name) {
+			t.Errorf("the issue text names %q", name)
+		}
 	}
 }

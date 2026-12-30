@@ -2,7 +2,7 @@
 // Copyright (C) 2026 The go-mtec2mqtt Authors.
 
 // Package installcheck_test runs the functions of install.sh without
-// installing anything.
+// installing anything, and the add-on's run.sh without the add-on.
 package installcheck_test
 
 import (
@@ -66,6 +66,18 @@ render_config ../../config-template.yaml`)
 					cfg.ModbusIP, cfg.MQTTServer, cfg.HASSEnable, tc.ip, tc.server)
 			}
 		})
+	}
+}
+
+// TestUnitRestartsAfterACleanExit: the MQTT restart command ends the daemon
+// with exit 0, and the daemon accepts it only when told that it is started
+// again.
+func TestUnitRestartsAfterACleanExit(t *testing.T) {
+	lines := strings.Split(sourced(t, "", "render_unit"), "\n")
+	for _, want := range []string{"Restart=always", "Environment=MTEC_SUPERVISED=1"} {
+		if !slices.Contains(lines, want) {
+			t.Errorf("the unit lacks %q", want)
+		}
 	}
 }
 

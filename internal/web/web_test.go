@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -228,5 +229,32 @@ func TestServer(t *testing.T) {
 	}
 	if h.Status != "ok" || h.UptimeSeconds <= 0 || len(h.Tiles) != 6 || h.Tiles[0].Text != "val.connected" {
 		t.Errorf("health = %+v", h)
+	}
+}
+
+// Who may open the page: without credentials a name in AllowedHosts or a
+// trusted proxy, and in every case only the peers, when they are given.
+func TestAccess(t *testing.T) {
+	proxy := netip.MustParsePrefix("172.30.32.2/32")
+	for _, tc := range []struct {
+		name       string
+		cfg        Config
+		peer, host string
+		want       int
+	}{
+		{"address", Config{}, "192.168.1.9", "192.168.1.5:8080", http.StatusOK},
+		{"unknown name", Config{}, "192.168.1.9", "nas.local:8080", http.StatusForbidden},
+		{"allowed name", Config{AllowedHosts: []string{"nas.local"}}, "192.168.1.9", "nas.local:8080", http.StatusOK},
+		{"trusted proxy", Config{TrustedProxies: []netip.Prefix{proxy}}, "172.30.32.2", "ha.example", http.StatusOK},
+		{"allowed peer", Config{AllowedPeers: []netip.Prefix{proxy}}, "172.30.32.2", "localhost", http.StatusOK},
+		{"other peer", Config{AllowedPeers: []netip.Prefix{proxy}}, "192.168.1.9", "localhost", http.StatusForbidden},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/health", http.NoBody)
+		req.RemoteAddr, req.Host = tc.peer+":40000", tc.host
+		rec := httptest.NewRecorder()
+		New(tc.cfg, &fakeBackend{}).Handler().ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("%s: %d, want %d", tc.name, rec.Code, tc.want)
+		}
 	}
 }

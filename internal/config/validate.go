@@ -6,6 +6,8 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -19,6 +21,10 @@ import (
 // caller can log them all in one shot.
 type ValidationError struct {
 	Issues []string
+	// Config is the refused configuration, so that a report about the failed
+	// start can leave out what identifies the installation. Nil when the
+	// configuration could not be read as a whole.
+	Config *Config
 }
 
 // Error implements the error interface.
@@ -29,6 +35,9 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("config: %d validation issue(s):\n  - %s",
 		len(e.Issues), strings.Join(e.Issues, "\n  - "))
 }
+
+// hostNamePattern is a host name as a browser sends it.
+var hostNamePattern = regexp.MustCompile(`^[A-Za-z0-9_]([A-Za-z0-9_.-]*[A-Za-z0-9_])?\.?$`)
 
 // allowedLanguages is the set of UI / HA display languages the daemon
 // ships translations for. English is the canonical fallback.
@@ -132,6 +141,21 @@ func Validate(c *Config) error {
 		if (c.WebUser == "") != (c.WebPassword == "") {
 			add("WEB_USER and WEB_PASSWORD must both be set or both be empty")
 		}
+		for _, h := range c.WebAllowedHosts {
+			if _, err := netip.ParseAddr(h); err != nil && !hostNamePattern.MatchString(h) {
+				add("WEB_ALLOWED_HOSTS must be names without scheme and port, got %q", h)
+			}
+		}
+		for _, list := range []struct {
+			key     string
+			entries []string
+		}{{"WEB_TRUSTED_PROXIES", c.WebTrustedProxies}, {"WEB_ALLOWED_PEERS", c.WebAllowedPeers}} {
+			for _, s := range list.entries {
+				if _, err := parsePrefix(s); err != nil {
+					add("%s must be addresses or CIDR prefixes, got %q", list.key, s)
+				}
+			}
+		}
 	}
 
 	// --- Localisation ---
@@ -154,7 +178,7 @@ func Validate(c *Config) error {
 	}
 
 	if len(issues) > 0 {
-		return &ValidationError{Issues: issues}
+		return &ValidationError{Issues: issues, Config: c}
 	}
 	return nil
 }

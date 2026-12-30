@@ -211,6 +211,20 @@ var stringYAMLKeys = sync.OnceValue(func() map[string]struct{} {
 	return keys
 })
 
+// listYAMLKeys is the set of YAML keys whose [Config] field is a list of
+// strings. The env overlay splits their values on commas.
+var listYAMLKeys = sync.OnceValue(func() map[string]struct{} {
+	keys := make(map[string]struct{})
+	t := reflect.TypeFor[Config]()
+	for f := range t.Fields() {
+		if f.Type == reflect.TypeFor[[]string]() {
+			tag, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+			keys[tag] = struct{}{}
+		}
+	}
+	return keys
+})
+
 // applyEnvOverrides walks every MTEC_<KEY>=value pair in env and sets
 // raw[KEY] = coerced(value), KEY upper-cased like the file's keys
 // ([canonicalKeys]). The raw map is mutated in place. It
@@ -219,7 +233,8 @@ var stringYAMLKeys = sync.OnceValue(func() map[string]struct{} {
 // merged config subsequently fails to decode.
 //
 // Values destined for string-typed Config fields (credentials, topics,
-// device name, ...) are stored verbatim. All other keys go through the
+// device name, ...) are stored verbatim, list fields (WEB_ALLOWED_HOSTS,
+// ...) split on commas. All other keys go through the
 // coercion ladder:
 //
 //  1. "true"/"false" (case-insensitive, surrounding whitespace ignored) → bool
@@ -244,6 +259,10 @@ func applyEnvOverrides(raw map[string]any, env Env) []string {
 		applied = append(applied, key)
 		if _, isString := stringYAMLKeys()[cfgKey]; isString {
 			raw[cfgKey] = val // string field: keep the raw value untouched
+			continue
+		}
+		if _, isList := listYAMLKeys()[cfgKey]; isList {
+			raw[cfgKey] = strings.Split(val, ",") // applyDefaults trims the entries
 			continue
 		}
 		raw[cfgKey] = coerceEnvValue(val)

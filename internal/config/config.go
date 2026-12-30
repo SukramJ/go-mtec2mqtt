@@ -12,6 +12,7 @@ package config
 import (
 	"crypto/tls"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"sukramj.dev/go-mqtt"
@@ -147,6 +148,15 @@ type Config struct {
 	// reverse proxy or on a trusted LAN).
 	WebUser     string `yaml:"WEB_USER"`
 	WebPassword string `yaml:"WEB_PASSWORD"`
+	// WebAllowedHosts are the names the page is opened by, without a port;
+	// asked for only while WEB_USER and WEB_PASSWORD are empty.
+	WebAllowedHosts []string `yaml:"WEB_ALLOWED_HOSTS"`
+	// WebTrustedProxies are addresses or CIDR prefixes of proxies that sign
+	// their users in and may name any host, such as Home Assistant's Ingress.
+	WebTrustedProxies []string `yaml:"WEB_TRUSTED_PROXIES"`
+	// WebAllowedPeers are the addresses or CIDR prefixes that may connect;
+	// empty means every address.
+	WebAllowedPeers []string `yaml:"WEB_ALLOWED_PEERS"`
 
 	// --- Localisation ---
 	// Language selects the UI / Home-Assistant display language. "en"
@@ -264,6 +274,33 @@ func (c *Config) MQTTBrokerURL() string {
 		return fmt.Sprintf("%s://%s", scheme, c.MQTTServer)
 	}
 	return fmt.Sprintf("%s://%s:%d", scheme, c.MQTTServer, c.MQTTPort)
+}
+
+// WebTrustedProxyPrefixes returns WebTrustedProxies as prefixes.
+func (c *Config) WebTrustedProxyPrefixes() []netip.Prefix { return prefixes(c.WebTrustedProxies) }
+
+// WebAllowedPeerPrefixes returns WebAllowedPeers as prefixes.
+func (c *Config) WebAllowedPeerPrefixes() []netip.Prefix { return prefixes(c.WebAllowedPeers) }
+
+// prefixes parses entries, which [Validate] has checked.
+func prefixes(entries []string) []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range entries {
+		if p, err := parsePrefix(s); err == nil {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// parsePrefix parses a CIDR prefix, or an address as the prefix with that
+// one address.
+func parsePrefix(s string) (netip.Prefix, error) {
+	if addr, err := netip.ParseAddr(s); err == nil {
+		addr = addr.Unmap()
+		return netip.PrefixFrom(addr, addr.BitLen()), nil
+	}
+	return netip.ParsePrefix(s)
 }
 
 // ModbusTimeoutDuration returns ModbusTimeout as a time.Duration.
