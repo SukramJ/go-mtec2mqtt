@@ -186,6 +186,10 @@ const (
 	ModeCharge Mode = "charge"
 )
 
+// StatusUnknown is published, never accepted, as the battery mode while the
+// bridge cannot tell what the inverter was put into.
+const StatusUnknown Mode = "unknown"
+
 // Modes lists the battery modes the profile supports, in evcc's order:
 // what an evcc.yaml declares as `batterymodes`.
 func Modes() []Mode { return []Mode{ModeNormal, ModeHold, ModeCharge} }
@@ -208,7 +212,7 @@ func (m Mode) Code() (int, bool) {
 		return CodeEconomic, true
 	case ModeCharge:
 		return CodeUPS, true
-	case ModeNormal:
+	case ModeNormal, StatusUnknown:
 	}
 	return 0, false
 }

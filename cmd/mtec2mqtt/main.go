@@ -421,6 +421,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		Logger:       inverterLog,
 		Store:        store,
 		Virtual:      virtualSwitches,
+		DataDir:      diag.DataDir(os.Getenv),
 		NewHARuntime: newHARuntime,
 		StatePlane:   statePlane,
 		Instance:     instance,

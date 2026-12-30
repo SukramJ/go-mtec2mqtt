@@ -1,3 +1,28 @@
+# [Unreleased]
+
+## Fixed
+
+- **evcc battery mode: `normal` finds the way back** ([docs/evcc.md](https://github.com/SukramJ/go-mtec2mqtt/blob/main/docs/evcc.md)).
+  The operation mode to restore, the wanted mode and the time of the last
+  command are stored in the data directory before the inverter is written.
+  `normal` restores the right mode after a restart, after a write whose answer
+  was lost, and when it arrives while `charge` or `holddischarge` is still
+  being carried out. A `normal` that fails is tried again after a reconnect
+  and at most a minute apart, also with `EVCC_BATTERYMODE_TIMEOUT: 0`, and
+  that timeout goes on across a restart.
+- **evcc battery mode: your own choice stays.** If you change the inverter's
+  operation mode during a hold or charge, `normal` no longer overwrites it.
+
+## Changed
+
+- `evcc/battery/batterymode` can be `unknown`: after a start without a stored
+  state while the inverter is in Economic or UPS mode, and while a hold or
+  charge was sent but not confirmed. It was `normal` before.
+- With `EVCC_ENABLE` switched off during a hold or charge, the next start
+  returns the battery to normal.
+- Containers: mount a volume and set `MTEC_DATA_DIR`, otherwise the battery
+  mode is forgotten when the container is replaced.
+
 # Version 4.6.0 (2026-12-30)
 
 ## Added

@@ -449,6 +449,31 @@ func TestWriteRegisterRejectsNaNPayload(t *testing.T) {
 	}
 }
 
+// A raw write sends the word as it is, also a code the catalogue does not
+// list, and only to a writable register.
+func TestWriteRawByMQTT(t *testing.T) {
+	var captured atomic.Uint32
+	srv := modbustest.NewServer(t, func(req []byte) ([]byte, *protocol.ExceptionError) {
+		addr, val := binary.BigEndian.Uint16(req[1:3]), binary.BigEndian.Uint16(req[3:5])
+		captured.Store(uint32(addr)<<16 | uint32(val))
+		return modbustest.FC06(addr, val), nil
+	})
+	c := newTestClient(t, srv.Port())
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReader(c, buildCatalog(t))
+	if err := r.WriteRawByMQTT(context.Background(), "mode", 771); err != nil {
+		t.Fatal(err)
+	}
+	if got := captured.Load(); got != 52000<<16|771 {
+		t.Fatalf("wrote %d = %d, want 52000 = 771", got>>16, got&0xFFFF)
+	}
+	if err := r.WriteRawByMQTT(context.Background(), "grid_power", 1); !errors.Is(err, ErrNotWritable) {
+		t.Fatalf("read-only register: %v", err)
+	}
+}
+
 func TestReadRegisterTransportError(t *testing.T) {
 	c := New(Config{Host: "127.0.0.1", Port: 1, UnitID: testUnitID})
 	r := NewReader(c, buildCatalog(t))

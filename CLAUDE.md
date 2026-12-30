@@ -246,7 +246,7 @@ internal/registers/    register catalog loader, type-aware decoders, address clu
 internal/modbus/       catalog-aware Reader over sukramj.dev/go-modbus (transport aliases in client.go)
 internal/hass/         Home Assistant discovery payload builder + topic functions
 internal/evcc/         the shared evcc profile: Derive (grid/pv/battery, evcc signs), battery modes, docs contract test
-internal/coordinator/  orchestration: poll loops, pseudo-registers, write queue, virtual/equipment logic, evcc battery mode, discovery publish
+internal/coordinator/  orchestration: poll loops, pseudo-registers, write queue, virtual/equipment logic, evcc battery mode (kept in the data directory, evcc_store.go), discovery publish
 internal/diag/         diagnostic reports: codes, classifier, unit-id probe, Modbus traffic
 internal/state/        thread-safe live-value cache (Store) shared between coordinator writers and web readers
 internal/web/          go-bridgeui adapter: the coordinator's state as the shared dashboard's contract, page layout + labels (i18n/)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/evcc"
 	"github.com/SukramJ/go-mtec2mqtt/internal/hass"
+	"github.com/SukramJ/go-mtec2mqtt/internal/modbus"
 	"github.com/SukramJ/go-mtec2mqtt/internal/state"
 	"github.com/SukramJ/go-mtec2mqtt/internal/version"
 )
@@ -168,6 +169,13 @@ func copyValueItems(items map[int]string) map[int]string {
 // otherwise reach the inverter in either order, leaving it on the value
 // of whichever won the race. One queue, one worker, one order.
 func (c *Coordinator) Write(ctx context.Context, mqttKey, value string) error {
+	if mqttKey == batteryModeWriteKey {
+		mode, err := evcc.ParseMode(value)
+		if err != nil {
+			return fmt.Errorf("%w: %w", modbus.ErrValueParse, err)
+		}
+		c.acceptBatteryMode(mode)
+	}
 	if !c.writeWorkerUp.Load() {
 		// No worker draining the queue (web server up before Run, or Run
 		// already returned) — dispatch inline so the request still gets a

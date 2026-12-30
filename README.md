@@ -497,7 +497,8 @@ The newest 20 reports per kind are kept in `$MTEC_DATA_DIR/diagreports`
 `$XDG_STATE_HOME/mtec2mqtt/diagreports` or
 `~/.local/state/mtec2mqtt/diagreports`; without a writable directory
 they stay in memory. In a container, mount a volume and set
-`MTEC_DATA_DIR`.
+`MTEC_DATA_DIR`. The data directory also keeps the evcc battery mode across a
+restart ([`docs/evcc.md`](./docs/evcc.md)).
 
 | Code | Who acts | Meaning |
 | --- | --- | --- |

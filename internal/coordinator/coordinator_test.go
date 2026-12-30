@@ -51,6 +51,14 @@ type stubReader struct {
 	// land in regs the way the inverter would.
 	regs       map[string]any
 	afterWrite func(key, value string)
+	// lostAnswers counts down: while positive, a write lands (recorded,
+	// afterWrite run) but returns lostErr, as when the answer is lost.
+	lostAnswers int
+	lostErr     error
+	// beforeRead, when set, runs before every ReadRegister, without mu held.
+	beforeRead func(key string)
+	// readErr, when set, fails every ReadRegister.
+	readErr error
 }
 
 type writeCall struct{ mqttKey, value string }
@@ -79,8 +87,14 @@ func (s *stubReader) ReadGroup(_ context.Context, g registers.Group) (map[string
 
 func (s *stubReader) ReadRegister(_ context.Context, key string) (any, error) {
 	s.mu.Lock()
+	hook := s.beforeRead
+	s.mu.Unlock()
+	if hook != nil {
+		hook(key)
+	}
+	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.regs[key], nil
+	return s.regs[key], s.readErr
 }
 
 func (s *stubReader) WriteRegisterByMQTT(_ context.Context, key, value string) error {
@@ -95,7 +109,15 @@ func (s *stubReader) WriteRegisterByMQTT(_ context.Context, key, value string) e
 	if s.afterWrite != nil {
 		s.afterWrite(key, value)
 	}
+	if s.lostAnswers > 0 {
+		s.lostAnswers--
+		return s.lostErr
+	}
 	return nil
+}
+
+func (s *stubReader) WriteRawByMQTT(ctx context.Context, key string, raw uint16) error {
+	return s.WriteRegisterByMQTT(ctx, key, strconv.Itoa(int(raw)))
 }
 
 // failWrites makes the next n writes return err.

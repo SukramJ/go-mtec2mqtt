@@ -84,6 +84,7 @@ type Reader interface {
 	ReadGroup(ctx context.Context, g registers.Group) (map[string]any, error)
 	ReadRegister(ctx context.Context, key string) (any, error)
 	WriteRegisterByMQTT(ctx context.Context, mqttKey, value string) error
+	WriteRawByMQTT(ctx context.Context, mqttKey string, raw uint16) error
 }
 
 // Deps bundles the wired-in collaborators. Keeping them in a struct
@@ -112,6 +113,9 @@ type Deps struct {
 	// target register on every poll and their writes toggle that register
 	// between the configured value and 0. Empty disables the feature.
 	Virtual []hass.VirtualSwitch
+	// DataDir is the directory the battery mode of the evcc profile is
+	// kept in across a restart (evcc_store.go). Empty keeps it in memory.
+	DataDir string
 
 	// NewHARuntime builds this daemon's Home Assistant plane: the retained
 	// device document it publishes and the bridge availability marker its
@@ -351,6 +355,9 @@ type writeReq struct {
 	// a synchronous caller (the web UI) can return it. Must be buffered
 	// (capacity 1) — the worker never blocks on a caller that gave up.
 	reply chan error
+	// retry marks the bridge's own repeat of a command that failed before:
+	// a failure is logged, but cuts no further command report.
+	retry bool
 }
 
 // replyTo delivers a result to a synchronous caller, if there is one.
@@ -486,7 +493,7 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	}
 	// The inverter's online item, now that its topic is known.
 	c.updateUpstream(ctx)
-	c.publishBatteryMode(ctx)
+	evccActive := c.startEVCC(ctx)
 
 	if c.deps.HASS != nil {
 		c.deps.HASS.Initialize(c.serialNo, c.firmware, c.equipmentInfo)
@@ -504,8 +511,8 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	c.spawnPolls(runCtx, g)
 	g.Go(func() error { return c.writeWorker(runCtx) })
 	g.Go(func() error { return c.modbusWatchdog(runCtx) })
-	if c.deps.Cfg.EVCCEnable && c.deps.Cfg.EVCCBatteryModeTimeout > 0 {
-		g.Go(func() error { return c.evccWatchdog(runCtx) })
+	if evccActive {
+		g.Go(func() error { return c.evccLoop(runCtx) })
 	}
 	if c.deps.HASS != nil {
 		g.Go(func() error { return c.discoveryRepublisher(runCtx) })
@@ -938,6 +945,7 @@ func (c *Coordinator) tryInitFromStatic(ctx context.Context) error {
 	c.firmware = firmware
 	c.equipmentInfo = equip
 	c.noteIdentity(serial, firmware, equip)
+	c.loadEVCC(serial)
 	topicBase := c.deps.Cfg.MQTTTopic + "/" + serial
 	c.topicBase.Store(topicParts{root: c.deps.Cfg.MQTTTopic, serial: serial})
 	if c.deps.Store != nil {
@@ -1163,6 +1171,8 @@ func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
 		if err != nil {
 			c.deps.Logger.Warn("coordinator.modbus_reconnect_failed",
 				slog.String("err", err.Error()))
+		} else {
+			c.evccReconnected()
 		}
 		c.updateUpstream(ctx)
 	}
@@ -1205,7 +1215,9 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 					attrs = append(attrs, slog.String("topic", req.topic), slog.String("payload", req.payload))
 				}
 				log.Warn("coordinator.write_failed", attrs...)
-				c.reportCommand(ctx, req, err)
+				if !req.retry {
+					c.reportCommand(ctx, req, err)
+				}
 				continue
 			}
 			log.Info("coordinator.write_ok",

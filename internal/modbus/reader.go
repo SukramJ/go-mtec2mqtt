@@ -175,15 +175,9 @@ func (r *Reader) ReadRegister(ctx context.Context, key string) (any, error) {
 // well-defined failure modes; other errors come from the transport.
 func (r *Reader) WriteRegisterByMQTT(ctx context.Context, name, value string) error {
 	value = strings.TrimSpace(value)
-	reg := r.catalog.FindByMQTT(name)
-	if reg == nil {
-		return fmt.Errorf("%w: mqtt=%q", ErrUnknownRegister, name)
-	}
-	if !reg.Writable {
-		return fmt.Errorf("%w: mqtt=%q (register %d)", ErrNotWritable, name, reg.Address)
-	}
-	if !reg.IsModbus() {
-		return fmt.Errorf("%w: mqtt=%q is a pseudo-register", ErrPseudoUnsupported, name)
+	reg, err := r.writable(name)
+	if err != nil {
+		return err
 	}
 
 	// 1) value_items reverse lookup (HA select payload → modbus code).
@@ -204,6 +198,33 @@ func (r *Reader) WriteRegisterByMQTT(ctx context.Context, name, value string) er
 		return fmt.Errorf("%w: mqtt=%q value=%q: %w", ErrValueParse, name, value, err)
 	}
 	return r.client.WriteSingleRegister(ctx, reg.Address, raw)
+}
+
+// WriteRawByMQTT writes raw, unscaled and unchecked, to the register whose
+// MQTT suffix matches name. It is for a value the bridge itself knows to be
+// one of the register's, such as one read from it earlier, which the
+// catalogue need not list; never for a value from outside.
+func (r *Reader) WriteRawByMQTT(ctx context.Context, name string, raw uint16) error {
+	reg, err := r.writable(name)
+	if err != nil {
+		return err
+	}
+	return r.client.WriteSingleRegister(ctx, reg.Address, raw)
+}
+
+// writable finds the register a write by MQTT suffix goes to.
+func (r *Reader) writable(name string) (*registers.Register, error) {
+	reg := r.catalog.FindByMQTT(name)
+	if reg == nil {
+		return nil, fmt.Errorf("%w: mqtt=%q", ErrUnknownRegister, name)
+	}
+	if !reg.Writable {
+		return nil, fmt.Errorf("%w: mqtt=%q (register %d)", ErrNotWritable, name, reg.Address)
+	}
+	if !reg.IsModbus() {
+		return nil, fmt.Errorf("%w: mqtt=%q is a pseudo-register", ErrPseudoUnsupported, name)
+	}
+	return reg, nil
 }
 
 // ParseWriteValue coerces a write value: int wins over float, dots flip
