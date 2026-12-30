@@ -30,7 +30,7 @@ type evccRecord struct {
 	// timeout; "" before the first one.
 	Wanted evcc.Mode `json:"wanted,omitempty"`
 	// Applied is the battery mode last confirmed; "" before the first one
-	// and while a hold or charge is sent but not confirmed.
+	// and while one is sent but not confirmed.
 	Applied evcc.Mode `json:"applied,omitempty"`
 	// Restore is the operation mode the inverter had before the hold or
 	// charge. It is set as long as that is owed to the inverter.

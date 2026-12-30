@@ -16,8 +16,10 @@
 ## Changed
 
 - `evcc/battery/batterymode` can be `unknown`: after a start without a stored
-  state while the inverter is in Economic or UPS mode, and while a hold or
-  charge was sent but not confirmed. It was `normal` before.
+  state while the inverter is in Economic or UPS mode or its operation mode
+  cannot be read, and while a hold, a charge or the way back to normal was
+  sent but not confirmed. A mode sent again meanwhile is carried out. It was
+  `normal` before.
 - With `EVCC_ENABLE` switched off during a hold or charge, the next start
   returns the battery to normal.
 - **Commands keep to the register catalogue.** `<name>/set/…`, the web UI and

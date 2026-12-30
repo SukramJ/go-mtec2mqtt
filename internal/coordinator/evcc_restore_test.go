@@ -453,3 +453,40 @@ func TestEVCCWriteWithoutWorker(t *testing.T) {
 		t.Fatalf("unknown mode: %v", err)
 	}
 }
+
+// A normal whose answer is lost may have been applied. Until that is settled
+// the published mode is unknown, and the mode sent again is carried out, not
+// taken for the one still in force.
+func TestEVCCModeAgainAfterAnUnconfirmedNormal(t *testing.T) {
+	for mode, code := range map[string]int{"holddischarge": 258, "charge": 259} {
+		t.Run(mode, func(t *testing.T) {
+			fastEVCC(t)
+			c, reader, stub, _ := buildEVCC(t, 257)
+			stop := startRun(t, c, stub)
+			defer stop()
+			stub.deliver(evccModeTopic, []byte(mode))
+			waitMode(t, reader, stub, code, mode)
+
+			reader.mu.Lock()
+			apply := reader.afterWrite
+			reader.afterWrite = func(key, value string) {
+				apply(key, value)
+				reader.readErr = modbus.ErrNotConnected // the link went with the answer
+			}
+			reader.mu.Unlock()
+			reader.loseAnswers(1)
+			stub.deliver(evccModeTopic, []byte("normal"))
+			waitMode(t, reader, stub, 257, "unknown")
+			time.Sleep(50 * time.Millisecond) // the remaining attempts
+			reader.mu.Lock()
+			reader.readErr, reader.afterWrite = nil, apply
+			reader.mu.Unlock()
+
+			// The clock stands still, so the bridge's own retry is not due.
+			stub.deliver(evccModeTopic, []byte(mode))
+			waitMode(t, reader, stub, code, mode)
+			stub.deliver(evccModeTopic, []byte("normal"))
+			waitMode(t, reader, stub, 257, "normal")
+		})
+	}
+}

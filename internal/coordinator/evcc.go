@@ -374,6 +374,9 @@ func (c *Coordinator) restoreMode(ctx context.Context, rec evccRecord, code int)
 	switch {
 	case code == *rec.Restore:
 	case slices.Contains(rec.Sent, code):
+		// Until the answer is there the inverter may be in either mode, so a
+		// hold or charge sent again meanwhile has to be carried out.
+		c.updateEVCC(func(r *evccRecord) { r.Applied = "" })
 		if err := c.writeMode(ctx, *rec.Restore); err != nil {
 			return err
 		}
