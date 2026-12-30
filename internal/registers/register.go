@@ -104,6 +104,10 @@ type Register struct {
 	// is rounded to on the wire; nil means [DefaultPrecision].
 	Precision *int `yaml:"precision"`
 
+	// Max is the highest value a write may set, in the register's unit; nil
+	// means no limit but the one of the word and, for a percentage, 100.
+	Max *float64 `yaml:"max"`
+
 	// MQTT is the topic-tail suffix the value is published under.
 	MQTT string `yaml:"mqtt"`
 

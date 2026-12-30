@@ -478,8 +478,8 @@ func TestWriteRegisterKeepsToTheCatalogue(t *testing.T) {
 		"grid_inject_limit":   {"500", "100.1", "-1", "-0.1", "1e1", "0x10p0", "NaN", "Inf", ""},
 		"on_grid_soc_limit":   {"6553.5", "101"},
 		"off_grid_soc_limit":  {"6553.5", "101"},
-		"charge_limit":        {"0x10p0", "1e3", "Inf", "-1", "6554", "1_0"},
-		"discharge_limit":     {"1e3", "0X1P4", "nan", "."},
+		"charge_limit":        {"0x10p0", "1e3", "Inf", "-1", "6554", "1_0", "200.1", "201", "6553.5"},
+		"discharge_limit":     {"1e3", "0X1P4", "nan", ".", "200.1", "6553.5"},
 	}
 	for key, values := range refused {
 		for _, v := range values {
@@ -506,6 +506,7 @@ func TestWriteRegisterKeepsToTheCatalogue(t *testing.T) {
 		{"on_grid_soc_limit", "12.5", 125},
 		{"charge_limit", "50", 500},
 		{"charge_limit", "0", 0},
+		{"charge_limit", "200", 2000},
 		{"discharge_limit", "25.5", 255},
 	}
 	for _, tc := range accepted {

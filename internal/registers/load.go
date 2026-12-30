@@ -6,6 +6,7 @@ package registers
 import (
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"reflect"
 	"strconv"
@@ -151,6 +152,9 @@ func validateEntry(reg *Register, isModbus bool, addr uint16) string {
 	}
 	if reg.Precision != nil && (*reg.Precision < 0 || *reg.Precision > maxPrecision) {
 		return fmt.Sprintf("field 'precision' %d out of range 0..%d", *reg.Precision, maxPrecision)
+	}
+	if reg.Max != nil && (!(*reg.Max > 0) || math.IsInf(*reg.Max, 0)) {
+		return fmt.Sprintf("field 'max' %v must be a number above 0", *reg.Max)
 	}
 	if !knownDataTypes[reg.Type] {
 		return fmt.Sprintf("unknown data type %q", reg.Type)

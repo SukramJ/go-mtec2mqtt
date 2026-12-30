@@ -22,6 +22,7 @@
 #  unit: "%"
 #  scale: 10
 #  precision: 1          # decimals a float is rounded to on the wire (default 3)
+#  max: 200              # highest value a write may set, in the unit
 #  writable: True
 #  mqtt: serial_no
 #  group: config
@@ -1314,6 +1315,10 @@
   type: U16
   unit: "A"
   scale: 10
+  # Our choice, not the manufacturer's: 200 A is the factory default read on two
+  # 10kW-3P-3G25 (github.com/evcc-io/evcc/issues/36305), a model for 25 A. No
+  # document we found states a maximum.
+  max: 200
   writable: true
   mqtt: charge_limit
   group: config
@@ -1328,6 +1333,10 @@
   type: U16
   unit: "A"
   scale: 10
+  # Our choice, not the manufacturer's: 200 A is the factory default read on two
+  # 10kW-3P-3G25 (github.com/evcc-io/evcc/issues/36305), a model for 25 A. No
+  # document we found states a maximum.
+  max: 200
   writable: true
   mqtt: discharge_limit
   group: config

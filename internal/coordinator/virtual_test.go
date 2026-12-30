@@ -17,6 +17,10 @@ import (
 // charge/discharge "active" switches and a recording reader.
 func newVirtualCoord(t *testing.T) (*Coordinator, *stubReader) {
 	t.Helper()
+	cat, _, err := registers.Load("../../registers.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
 	reader := newStubReader()
 	stub := newStubMQTT()
 	deps := Deps{
@@ -27,6 +31,7 @@ func newVirtualCoord(t *testing.T) (*Coordinator, *stubReader) {
 			ChargeActiveValue:    50,
 			DischargeActiveValue: 40,
 		},
+		Catalog: cat,
 		Reader:  reader,
 		MQTT:    stub,
 		Virtual: hass.DefaultVirtualSwitches(50, 40),
@@ -34,6 +39,27 @@ func newVirtualCoord(t *testing.T) (*Coordinator, *stubReader) {
 	}
 	wirePlanes(t, &deps, stub)
 	return New(deps), reader
+}
+
+// "On" writes at most what the catalogue allows: a refused write would leave
+// the limit at 0.
+func TestVirtualSwitchKeepsToTheMax(t *testing.T) {
+	for _, tc := range []struct {
+		seen, configured float64
+		want             string
+	}{{250, 50, "200"}, {0, 6000, "200"}, {200, 50, "200"}, {25.5, 50, "25.5"}, {0, 50, "50"}} {
+		c, reader := newVirtualCoord(t)
+		c.lastActive["charge_limit"] = tc.seen
+		v := c.virtualByKey["charge_active"]
+		v.OnValue = int(tc.configured)
+		c.virtualByKey["charge_active"] = v
+		if err := c.dispatchWrite(context.Background(), "charge_active", "1"); err != nil {
+			t.Fatal(err)
+		}
+		if w := reader.snapshotWrites(); len(w) != 1 || w[0] != (writeCall{"charge_limit", tc.want}) {
+			t.Errorf("seen %v, configured %v: writes = %v, want %s", tc.seen, tc.configured, w, tc.want)
+		}
+	}
 }
 
 func TestApplyVirtualSwitchesDerivesState(t *testing.T) {

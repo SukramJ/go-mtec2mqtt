@@ -674,6 +674,23 @@ func TestLoadRefusesThePre2GroupSpelling(t *testing.T) {
 	}
 }
 
+// max limits what a write may set; an entry with a useless one is refused.
+func TestMax(t *testing.T) {
+	entry := func(v string) string {
+		return "\"52601\":\n  name: Charge limit\n  type: U16\n  mqtt: charge_limit\n  group: config\n  max: " + v + "\n"
+	}
+	m, _, err := LoadFromString(entry("200"))
+	if err != nil || m.ByKey["52601"].Max == nil || *m.ByKey["52601"].Max != 200 {
+		t.Fatalf("max = %+v, %v", m, err)
+	}
+	for _, v := range []string{"0", "-5", ".nan", ".inf"} {
+		m, diag, err := LoadFromString(entry(v))
+		if err == nil && m.ByKey["52601"] != nil || err == nil && (len(diag) != 1 || !strings.Contains(diag[0], "max")) {
+			t.Errorf("max %s kept: diag %v, err %v", v, diag, err)
+		}
+	}
+}
+
 // precision overrides the default rounding of a register's floats.
 func TestPrecision(t *testing.T) {
 	m, diag, err := LoadFromString(`
