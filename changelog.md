@@ -1,4 +1,4 @@
-# [Unreleased]
+# Version 4.7.0 (2026-12-30)
 
 ## Fixed
 
@@ -32,6 +32,8 @@
   `registers.yaml`: a writable register with `hass_value_items` accepts the
   codes listed there and no other. `charge_limit` and `discharge_limit` have no
   known upper limit and accept 0 to 6553.5 A as before.
+- **Update while evcc holds no battery mode**: the versions before this one did
+  not store the operation mode to go back to.
 - Containers: mount a volume and set `MTEC_DATA_DIR`, otherwise the battery
   mode is forgotten when the container is replaced.
 
