@@ -124,7 +124,8 @@ func (c *Coordinator) saveEVCCLocked() {
 }
 
 // loadEVCC takes up the battery mode of an earlier run. It runs before the
-// serial is announced, so before the first command.
+// serial is known to the commands, and both ways a battery mode can come in,
+// [Coordinator.onEVCCSet] and [Coordinator.Write], refuse one until then.
 func (c *Coordinator) loadEVCC(serial string) {
 	path := evccRecordPath(c.deps.DataDir, serial)
 	rec, ok, err := loadEVCCRecord(path, serial)
