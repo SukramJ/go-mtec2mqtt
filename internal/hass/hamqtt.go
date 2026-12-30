@@ -471,7 +471,7 @@ func BitFieldValueTemplate(r *registers.Register, lang string) string {
 
 // numberBounds is the min/max of a number entity whose unit is not a
 // percentage: the range the write path accepts for the register — a
-// uint16 after scaling (modbus.ParseWriteValue), so 0..65535/scale.
+// uint16 after scaling (modbus.EncodeWrite), so 0..65535/scale.
 //
 // Home Assistant otherwise applies 0..100 (number/const.py
 // DEFAULT_MIN_VALUE/DEFAULT_MAX_VALUE) and discards a state outside it

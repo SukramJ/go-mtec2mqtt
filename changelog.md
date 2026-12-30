@@ -1,3 +1,36 @@
+# [Unreleased]
+
+## Fixed
+
+- **evcc battery mode: `normal` finds the way back** ([docs/evcc.md](https://github.com/SukramJ/go-mtec2mqtt/blob/main/docs/evcc.md)).
+  The operation mode to restore, the wanted mode and the time of the last
+  command are stored in the data directory before the inverter is written.
+  `normal` restores the right mode after a restart, after a write whose answer
+  was lost, and when it arrives while `charge` or `holddischarge` is still
+  being carried out. A `normal` that fails is tried again after a reconnect
+  and at most a minute apart, also with `EVCC_BATTERYMODE_TIMEOUT: 0`, and
+  that timeout goes on across a restart.
+- **evcc battery mode: your own choice stays.** If you change the inverter's
+  operation mode during a hold or charge, `normal` no longer overwrites it.
+
+## Changed
+
+- `evcc/battery/batterymode` can be `unknown`: after a start without a stored
+  state while the inverter is in Economic or UPS mode, and while a hold or
+  charge was sent but not confirmed. It was `normal` before.
+- With `EVCC_ENABLE` switched off during a hold or charge, the next start
+  returns the battery to normal.
+- **Commands keep to the register catalogue.** `<name>/set/…`, the web UI and
+  `mtec-util` refuse a code that `registers.yaml` does not list for the
+  register (`mode`), anything but on and off for a switch, a percentage outside
+  0 to 100, and a number that is not a plain decimal (`1e3`, `0x10`). Such a
+  value was written to the inverter before. If you use your own
+  `registers.yaml`: a writable register with `hass_value_items` accepts the
+  codes listed there and no other. `charge_limit` and `discharge_limit` have no
+  known upper limit and accept 0 to 6553.5 A as before.
+- Containers: mount a volume and set `MTEC_DATA_DIR`, otherwise the battery
+  mode is forgotten when the container is replaced.
+
 # Version 4.6.0 (2026-12-30)
 
 ## Added

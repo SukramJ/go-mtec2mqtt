@@ -449,6 +449,105 @@ func TestWriteRegisterRejectsNaNPayload(t *testing.T) {
 	}
 }
 
+// The shipped catalogue bounds what a command may write: a code it lists, one
+// of a switch's two payloads, 0 to 100 percent, plain decimals.
+func TestWriteRegisterKeepsToTheCatalogue(t *testing.T) {
+	catalog, _, err := registers.Load("../../registers.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var writes atomic.Uint32
+	var last atomic.Uint32
+	srv := modbustest.NewServer(t, func(req []byte) ([]byte, *protocol.ExceptionError) {
+		addr, val := binary.BigEndian.Uint16(req[1:3]), binary.BigEndian.Uint16(req[3:5])
+		writes.Add(1)
+		last.Store(uint32(val))
+		return modbustest.FC06(addr, val), nil
+	})
+	c := newTestClient(t, srv.Port())
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReader(c, catalog)
+
+	refused := map[string][]string{
+		"mode":                {"0", "65535", "0.4", "257.9", "260", "", "1e2", "0x101"},
+		"grid_inject_switch":  {"7", "2", "0.5", "-1", "", "on"},
+		"on_grid_soc_switch":  {"7"},
+		"off_grid_soc_switch": {"65535"},
+		"grid_inject_limit":   {"500", "100.1", "-1", "-0.1", "1e1", "0x10p0", "NaN", "Inf", ""},
+		"on_grid_soc_limit":   {"6553.5", "101"},
+		"off_grid_soc_limit":  {"6553.5", "101"},
+		"charge_limit":        {"0x10p0", "1e3", "Inf", "-1", "6554", "1_0"},
+		"discharge_limit":     {"1e3", "0X1P4", "nan", "."},
+	}
+	for key, values := range refused {
+		for _, v := range values {
+			if err := r.WriteRegisterByMQTT(context.Background(), key, v); !errors.Is(err, ErrValueParse) {
+				t.Errorf("%s = %q: %v, want ErrValueParse", key, v, err)
+			}
+			if n := writes.Swap(0); n != 0 {
+				t.Errorf("%s = %q wrote %d", key, v, last.Load())
+			}
+		}
+	}
+	accepted := []struct {
+		key, value string
+		want       uint32
+	}{
+		{"mode", "257", 257},
+		{"mode", "UPS mode", 259},
+		{"mode", "Inselbetrieb", 512},
+		{"grid_inject_switch", "1", 1},
+		{"grid_inject_switch", "0", 0},
+		{"grid_inject_limit", "0", 0},
+		{"grid_inject_limit", "100", 1000},
+		{"grid_inject_limit", "100.0", 1000},
+		{"on_grid_soc_limit", "12.5", 125},
+		{"charge_limit", "50", 500},
+		{"charge_limit", "0", 0},
+		{"discharge_limit", "25.5", 255},
+	}
+	for _, tc := range accepted {
+		if err := r.WriteRegisterByMQTT(context.Background(), tc.key, tc.value); err != nil {
+			t.Errorf("%s = %q: %v", tc.key, tc.value, err)
+		} else if got := last.Load(); got != tc.want {
+			t.Errorf("%s = %q wrote %d, want %d", tc.key, tc.value, got, tc.want)
+		}
+	}
+	// Every writable register of the catalogue is covered above.
+	for _, reg := range catalog.All {
+		if reg.Writable && refused[reg.MQTT] == nil {
+			t.Errorf("writable register %s (%s) has no case here", reg.Key, reg.MQTT)
+		}
+	}
+}
+
+// A raw write sends the word as it is, also a code the catalogue does not
+// list, and only to a writable register.
+func TestWriteRawByMQTT(t *testing.T) {
+	var captured atomic.Uint32
+	srv := modbustest.NewServer(t, func(req []byte) ([]byte, *protocol.ExceptionError) {
+		addr, val := binary.BigEndian.Uint16(req[1:3]), binary.BigEndian.Uint16(req[3:5])
+		captured.Store(uint32(addr)<<16 | uint32(val))
+		return modbustest.FC06(addr, val), nil
+	})
+	c := newTestClient(t, srv.Port())
+	if err := c.Connect(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	r := NewReader(c, buildCatalog(t))
+	if err := r.WriteRawByMQTT(context.Background(), "mode", 771); err != nil {
+		t.Fatal(err)
+	}
+	if got := captured.Load(); got != 52000<<16|771 {
+		t.Fatalf("wrote %d = %d, want 52000 = 771", got>>16, got&0xFFFF)
+	}
+	if err := r.WriteRawByMQTT(context.Background(), "grid_power", 1); !errors.Is(err, ErrNotWritable) {
+		t.Fatalf("read-only register: %v", err)
+	}
+}
+
 func TestReadRegisterTransportError(t *testing.T) {
 	c := New(Config{Host: "127.0.0.1", Port: 1, UnitID: testUnitID})
 	r := NewReader(c, buildCatalog(t))

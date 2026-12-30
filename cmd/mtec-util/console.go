@@ -269,7 +269,7 @@ func (c *console) write(ctx context.Context, r *registers.Register, value string
 // suffix) write branch so it matches the daemon write path:
 // pseudo-registers are rejected (their Address is 0, so a raw write
 // would hit a real Modbus register), and the catalog Scale is applied
-// with the same uint16 range check as the daemon — the writable listing
+// with the same limits as the daemon — the writable listing
 // prints the scale-divided decoded value, so re-entering that value
 // must round-trip to the raw value the device expects.
 func directWriteValue(reg *registers.Register, value string) (uint16, error) {
@@ -277,7 +277,7 @@ func directWriteValue(reg *registers.Register, value string) (uint16, error) {
 		return 0, fmt.Errorf("register %s (%s) is a pseudo-register and cannot be written",
 			reg.Key, reg.Name)
 	}
-	raw, err := modbus.ParseWriteValue(value, reg.Scale)
+	raw, err := modbus.EncodeWrite(reg, value)
 	if err != nil {
 		return 0, fmt.Errorf("invalid value %q for register %s: %w", value, reg.Key, err)
 	}

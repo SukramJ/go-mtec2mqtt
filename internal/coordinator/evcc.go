@@ -7,7 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strconv"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,11 +24,22 @@ import (
 //
 // A battery mode other than normal puts the inverter into the operation
 // mode evcc's own template uses for it (Economic to hold, UPS to charge
-// from the grid). The mode the inverter was in before is remembered when
-// it leaves normal and written back when evcc returns to normal, so the
-// operator's own setting survives. The memory lives in the process: after
-// a restart in hold or charge there is nothing to restore, and normal
-// writes nothing.
+// from the grid). The mode the inverter was in before is remembered and
+// written back when evcc returns to normal, so the operator's own setting
+// survives. What that needs is an [evccRecord], kept in the data directory
+// and stored before every write: a write whose answer is lost may have been
+// applied, and the process may end at any time.
+//
+// Rules:
+//
+//   - The write worker applies the mode last accepted ([evccRecord.Wanted]),
+//     not the one a queue entry was made for, so the last command wins.
+//   - Normal is owed until it is carried out: a failed one is tried again
+//     after a reconnect and periodically ([Coordinator.evccLoop]).
+//   - A mode the operator chose meanwhile stays. Normal writes only while
+//     the inverter reports an operation mode the bridge itself sent; any
+//     other one is somebody else's choice, and the mode to restore is
+//     forgotten. A later hold or charge starts from that choice.
 
 // modeKey is the MQTT key of the inverter operation mode (register 50000).
 const modeKey = "mode"
@@ -39,26 +50,143 @@ var batteryModeWriteKey = evcc.Group + "/" + evcc.BatteryMode.String()
 
 // evccState is the battery mode as commanded through the profile.
 type evccState struct {
-	mu sync.Mutex
-	// mode is the battery mode last applied; "" until the first one.
-	mode evcc.Mode
-	// saved is the operation mode the inverter was in when it left
-	// normal, to be restored on the way back; valid while hasSaved.
-	saved    int
-	hasSaved bool
-	// lastCommand is when a battery mode command last arrived, for
-	// EVCC_BATTERYMODE_TIMEOUT.
-	lastCommand time.Time
+	// applyMu keeps two callers from changing the mode at the same time
+	// (without a write worker, web writes run on their own goroutines).
+	applyMu sync.Mutex
+
+	mu  sync.Mutex
+	rec evccRecord
+	// path is the record's file, "" without a data directory. unsaved says
+	// that the last attempt to store it failed.
+	path    string
+	unsaved bool
+	// savedCommand is the LastCommand in the file.
+	savedCommand time.Time
+	// retryAt and backoff space the attempts of [Coordinator.evccLoop].
+	retryAt time.Time
+	backoff time.Duration
 }
 
-// current returns the battery mode in force, normal before the first one.
+// current is the battery mode to publish: normal only when the bridge knows
+// that it holds nothing, and unknown while it cannot tell.
 func (s *evccState) current() evcc.Mode {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.mode == "" {
-		return evcc.ModeNormal
+	switch {
+	case s.rec.held() && s.rec.Applied != "":
+		return s.rec.Applied
+	case s.rec.held(), s.rec.OriginUnknown:
+		return evcc.StatusUnknown
 	}
-	return s.mode
+	return evcc.ModeNormal
+}
+
+// record returns a copy to read from. Restore and Sent are replaced, never
+// changed in place.
+func (s *evccState) record() evccRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rec
+}
+
+// retrySoon makes the next attempt of [Coordinator.evccLoop] due at at and
+// starts the backoff again. The caller holds mu.
+func (s *evccState) retrySoon(at time.Time) {
+	s.retryAt, s.backoff = at, evccRetryFirst
+}
+
+// updateEVCC changes the record and stores it. A record that cannot be
+// stored stays in memory; evccLoop tries again.
+func (c *Coordinator) updateEVCC(change func(*evccRecord)) {
+	c.evcc.mu.Lock()
+	defer c.evcc.mu.Unlock()
+	change(&c.evcc.rec)
+	c.saveEVCCLocked()
+}
+
+// saveEVCCLocked stores the record. The caller holds evcc.mu.
+func (c *Coordinator) saveEVCCLocked() {
+	s := &c.evcc
+	if s.path == "" {
+		return
+	}
+	if err := saveEVCCRecord(s.path, &s.rec); err != nil {
+		if !s.unsaved {
+			c.deps.Logger.Warn("coordinator.evcc_state_not_stored",
+				slog.String("err", err.Error()),
+				slog.String("consequence", "after a restart the battery mode may not find back to normal"))
+		}
+		s.unsaved = true
+		return
+	}
+	s.unsaved = false
+	s.savedCommand = s.rec.LastCommand
+}
+
+// loadEVCC takes up the battery mode of an earlier run. It runs before the
+// serial is announced, so before the first command.
+func (c *Coordinator) loadEVCC(serial string) {
+	path := evccRecordPath(c.deps.DataDir, serial)
+	rec, ok, err := loadEVCCRecord(path, serial)
+	if err != nil {
+		c.deps.Logger.Warn("coordinator.evcc_state_ignored", slog.String("err", err.Error()))
+	}
+	if !ok {
+		rec = evccRecord{Version: evccRecordVersion, Serial: serial, OriginUnknown: true}
+	}
+	if now := c.deps.Now(); rec.LastCommand.After(now) {
+		rec.LastCommand = now // the computer's clock was set back
+	}
+	c.evcc.mu.Lock()
+	c.evcc.path = path
+	c.evcc.rec = rec
+	c.evcc.savedCommand = rec.LastCommand
+	c.evcc.retrySoon(time.Time{})
+	c.evcc.mu.Unlock()
+}
+
+// startEVCC settles the battery mode once the inverter is known. It reports
+// whether evccLoop has to run.
+func (c *Coordinator) startEVCC(ctx context.Context) bool {
+	rec := c.evcc.record()
+	if !c.deps.Cfg.EVCCEnable {
+		if !rec.held() {
+			return false
+		}
+		// Nobody is left to send normal.
+		c.deps.Logger.Info("coordinator.evcc_disabled_while_held", slog.String("mode", string(rec.Applied)))
+		c.updateEVCC(func(r *evccRecord) { r.Wanted = evcc.ModeNormal })
+		return true
+	}
+	if c.deps.DataDir == "" {
+		c.deps.Logger.Warn("coordinator.evcc_state_in_memory",
+			slog.String("consequence", "after a restart the battery mode may not find back to normal; set MTEC_DATA_DIR"))
+	}
+	if rec.held() {
+		c.deps.Logger.Info("coordinator.evcc_batterymode_resumed",
+			slog.String("wanted", string(rec.Wanted)),
+			slog.String("applied", string(rec.Applied)),
+			slog.Int("restore", *rec.Restore))
+	} else if rec.OriginUnknown {
+		c.clearUnknownOrigin(ctx)
+	}
+	c.publishBatteryMode(ctx)
+	return true
+}
+
+// forcedCode reports whether code is an operation mode the bridge uses to
+// hold or charge the battery.
+func forcedCode(code int) bool { return code == evcc.CodeEconomic || code == evcc.CodeUPS }
+
+// clearUnknownOrigin reads the operation mode: any other than Economic and
+// UPS shows that no earlier run left the battery held.
+func (c *Coordinator) clearUnknownOrigin(ctx context.Context) {
+	code, err := c.readMode(ctx)
+	if err != nil || forcedCode(code) {
+		return
+	}
+	c.updateEVCC(func(r *evccRecord) { r.OriginUnknown = false })
+	c.publishBatteryMode(ctx)
 }
 
 // publishEVCC publishes the profile values derivable from one group read,
@@ -119,9 +247,8 @@ func (c *Coordinator) evccStatusTopics(tp topicParts) []string {
 
 // onEVCCSet handles one routed `<name>/set/<serial>/evcc/<role>/<key>`.
 //
-// evcc re-sends the battery mode (through its watchdog plugin), so an
-// unchanged mode only refreshes the timeout and goes no further: the
-// inverter is written only when the mode changes.
+// evcc re-sends the battery mode (through its watchdog plugin), so a mode
+// already in force only refreshes the timeout and goes no further.
 func (c *Coordinator) onEVCCSet(_ context.Context, cmd publisher.Command, v publisher.SetValue) {
 	tp, ok := c.loadTopicParts()
 	if !ok || len(cmd.Wildcards) != 3 || cmd.Wildcards[0] != tp.serial {
@@ -146,11 +273,7 @@ func (c *Coordinator) onEVCCSet(_ context.Context, cmd publisher.Command, v publ
 		reject(err)
 		return
 	}
-	c.evcc.mu.Lock()
-	c.evcc.lastCommand = c.deps.Now()
-	unchanged := mode == c.evcc.mode || (c.evcc.mode == "" && mode == evcc.ModeNormal)
-	c.evcc.mu.Unlock()
-	if unchanged {
+	if !c.acceptBatteryMode(mode) {
 		return
 	}
 	_ = c.enqueueWrite(writeReq{
@@ -161,56 +284,128 @@ func (c *Coordinator) onEVCCSet(_ context.Context, cmd publisher.Command, v publ
 	})
 }
 
-// applyBatteryMode runs on the write worker. It reads the operation mode
-// first, so a mode the inverter already has is not written again, and so
-// the mode to restore is the one the inverter really had.
-func (c *Coordinator) applyBatteryMode(ctx context.Context, value string) error {
-	target, err := evcc.ParseMode(value)
-	if err != nil {
-		return fmt.Errorf("%w: %w", modbus.ErrValueParse, err)
+// acceptBatteryMode makes mode the wanted one and reports whether there is
+// anything to do for it: a mode that is wanted but not confirmed is applied
+// again, a normal as long as the inverter is owed its own mode.
+func (c *Coordinator) acceptBatteryMode(mode evcc.Mode) bool {
+	s := &c.evcc
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := c.deps.Now()
+	r := &s.rec
+	same := r.Wanted == mode || (r.Wanted == "" && mode == evcc.ModeNormal)
+	settled := r.Applied == mode
+	if mode == evcc.ModeNormal {
+		settled = !r.held()
 	}
-	from := c.evcc.current()
-	if target == from {
+	r.LastCommand = now
+	if !same {
+		r.Wanted = mode
+		s.retrySoon(now.Add(evccRetryFirst))
+	}
+	// A repeat matters to the timeout only, and only roughly: evcc sends one
+	// every few seconds, which would wear out a memory card.
+	timeout := c.deps.Cfg.EVCCBatteryModeTimeoutDuration()
+	if !same || (mode != evcc.ModeNormal && timeout > 0 && now.Sub(s.savedCommand) >= timeout/4) {
+		c.saveEVCCLocked()
+	}
+	return !same || !settled
+}
+
+// applyBatteryMode brings the inverter into the wanted battery mode. It reads
+// the operation mode first, so a mode the inverter already has is not written
+// again, and so the mode to restore is the one the inverter really had.
+func (c *Coordinator) applyBatteryMode(ctx context.Context) error {
+	c.evcc.applyMu.Lock()
+	defer c.evcc.applyMu.Unlock()
+	rec := c.evcc.record()
+	switch {
+	case rec.Wanted == "":
+		return nil
+	case rec.Wanted == evcc.ModeNormal && !rec.held():
+		if rec.OriginUnknown {
+			c.deps.Logger.Warn("coordinator.evcc_batterymode_nothing_to_restore",
+				slog.String("consequence", "the inverter may still be in Economic or UPS mode; set its operation mode"))
+		}
+		c.updateEVCC(func(r *evccRecord) { r.Applied = evcc.ModeNormal })
+		c.publishBatteryMode(ctx)
+		return nil
+	case rec.Wanted != evcc.ModeNormal && rec.Applied == rec.Wanted:
 		return nil
 	}
 	code, err := c.readMode(ctx)
 	if err != nil {
 		return err
 	}
-
-	c.evcc.mu.Lock()
-	saved, hasSaved := c.evcc.saved, c.evcc.hasSaved
-	c.evcc.mu.Unlock()
-	if from == evcc.ModeNormal {
-		saved, hasSaved = code, true
+	if rec.Wanted == evcc.ModeNormal {
+		err = c.restoreMode(ctx, rec, code)
+	} else {
+		err = c.forceMode(ctx, rec, code)
 	}
+	c.publishBatteryMode(ctx)
+	return err
+}
 
-	want, ok := target.Code()
-	switch {
-	case ok:
-	case hasSaved:
-		want = saved
-	default:
-		c.deps.Logger.Info("coordinator.evcc_batterymode_nothing_to_restore",
-			slog.Int("mode", code))
-		want = code
+// forceMode puts the inverter, now in the operation mode code, into the one
+// for the wanted hold or charge.
+func (c *Coordinator) forceMode(ctx context.Context, rec evccRecord, code int) error {
+	want, _ := rec.Wanted.Code()
+	restore, sent := rec.Restore, slices.Clone(rec.Sent)
+	if restore == nil || !slices.Contains(sent, code) {
+		restore, sent = &code, nil
 	}
-	if want != code {
-		if err := c.deps.Reader.WriteRegisterByMQTT(ctx, modeKey, strconv.Itoa(want)); err != nil {
+	if !slices.Contains(sent, want) {
+		sent = append(sent, want)
+	}
+	c.updateEVCC(func(r *evccRecord) { r.Restore, r.Sent, r.Applied = restore, sent, "" })
+	if code != want {
+		if err := c.writeMode(ctx, want); err != nil {
 			return err
 		}
 	}
-
-	c.evcc.mu.Lock()
-	c.evcc.mode = target
-	c.evcc.saved, c.evcc.hasSaved = saved, hasSaved && target != evcc.ModeNormal
-	c.evcc.mu.Unlock()
-	c.deps.Logger.Info("coordinator.evcc_batterymode",
-		slog.String("from", string(from)),
-		slog.String("to", string(target)),
-		slog.Int("operation_mode", want))
-	c.publishBatteryMode(ctx)
+	c.updateEVCC(func(r *evccRecord) { r.Sent, r.Applied = []int{want}, rec.Wanted })
+	c.logBatteryMode(rec, want)
 	return nil
+}
+
+// restoreMode ends a hold or charge of the inverter, now in the operation
+// mode code.
+func (c *Coordinator) restoreMode(ctx context.Context, rec evccRecord, code int) error {
+	switch {
+	case code == *rec.Restore:
+	case slices.Contains(rec.Sent, code):
+		if err := c.writeMode(ctx, *rec.Restore); err != nil {
+			return err
+		}
+		code = *rec.Restore
+	default:
+		c.deps.Logger.Info("coordinator.evcc_batterymode_operator_mode_kept",
+			slog.Int("operation_mode", code), slog.Int("not_restored", *rec.Restore))
+	}
+	c.updateEVCC(func(r *evccRecord) {
+		r.Restore, r.Sent, r.Applied = nil, nil, evcc.ModeNormal
+		if !forcedCode(code) {
+			r.OriginUnknown = false
+		}
+	})
+	c.logBatteryMode(rec, code)
+	return nil
+}
+
+func (c *Coordinator) logBatteryMode(rec evccRecord, code int) {
+	c.deps.Logger.Info("coordinator.evcc_batterymode",
+		slog.String("from", string(rec.Applied)),
+		slog.String("to", string(rec.Wanted)),
+		slog.Int("operation_mode", code))
+}
+
+// writeMode writes the inverter operation mode: one of the bridge's own, or
+// one the inverter reported earlier, which the catalogue need not name.
+func (c *Coordinator) writeMode(ctx context.Context, code int) error {
+	if code < 0 || code > 0xFFFF {
+		return fmt.Errorf("%w: operation mode %d", modbus.ErrValueParse, code)
+	}
+	return c.deps.Reader.WriteRawByMQTT(ctx, modeKey, uint16(code))
 }
 
 // readMode reads the inverter operation mode code.
@@ -231,42 +426,98 @@ func (c *Coordinator) readMode(ctx context.Context) (int, error) {
 	return code, nil
 }
 
-// evccWatchdog returns the battery to normal when hold or charge has not
-// been re-sent within EVCC_BATTERYMODE_TIMEOUT, so an evcc that stopped
-// does not leave the battery locked.
-func (c *Coordinator) evccWatchdog(ctx context.Context) error {
+// evccLoop looks after a hold or charge without a command: it returns the
+// battery to normal when evcc has not re-sent the mode within
+// EVCC_BATTERYMODE_TIMEOUT (0 = never), and tries a normal that is still owed
+// again, at once after a reconnect and otherwise ever less often.
+func (c *Coordinator) evccLoop(ctx context.Context) error {
 	timeout := c.deps.Cfg.EVCCBatteryModeTimeoutDuration()
-	tick := min(max(timeout/4, evccWatchdogMinTick), evccWatchdogMaxTick)
+	tick := evccWatchdogMaxTick
+	if timeout > 0 {
+		tick = min(max(timeout/4, evccWatchdogMinTick), evccWatchdogMaxTick)
+	}
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
+	wasUp := true
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
 		}
-		c.evcc.mu.Lock()
-		mode := c.evcc.mode
-		idle := c.deps.Now().Sub(c.evcc.lastCommand)
-		expired := mode != "" && mode != evcc.ModeNormal && idle > timeout
-		if expired {
-			// Restarts the clock, so the fallback is queued once.
-			c.evcc.lastCommand = c.deps.Now()
+		if timeout > 0 {
+			c.expireBatteryMode(timeout)
 		}
-		c.evcc.mu.Unlock()
-		if !expired {
-			continue
+		up := c.deps.Modbus.IsConnected()
+		if up && !wasUp {
+			c.evccReconnected()
 		}
-		c.deps.Logger.Warn("coordinator.evcc_batterymode_timeout",
-			slog.String("mode", string(mode)),
-			slog.Duration("idle", idle))
-		_ = c.enqueueWrite(writeReq{mqttKey: batteryModeWriteKey, value: string(evcc.ModeNormal)})
+		wasUp = up
+		owed, unknown := c.evccDue(up)
+		switch {
+		case owed:
+			_ = c.enqueueWrite(writeReq{mqttKey: batteryModeWriteKey, value: string(evcc.ModeNormal), retry: true})
+		case unknown:
+			c.clearUnknownOrigin(ctx)
+		}
 	}
 }
 
-// evccWatchdogMinTick / evccWatchdogMaxTick bound the watchdog's check
-// interval. Vars so tests can shorten them.
+// expireBatteryMode queues normal when a hold or charge was not re-sent
+// within timeout.
+func (c *Coordinator) expireBatteryMode(timeout time.Duration) {
+	s := &c.evcc
+	s.mu.Lock()
+	now := c.deps.Now()
+	mode, idle := s.rec.Wanted, now.Sub(s.rec.LastCommand)
+	if mode == "" || mode == evcc.ModeNormal || idle <= timeout {
+		s.mu.Unlock()
+		return
+	}
+	s.rec.Wanted = evcc.ModeNormal
+	s.retrySoon(now.Add(evccRetryFirst))
+	c.saveEVCCLocked()
+	s.mu.Unlock()
+	c.deps.Logger.Warn("coordinator.evcc_batterymode_timeout",
+		slog.String("mode", string(mode)),
+		slog.Duration("idle", idle))
+	_ = c.enqueueWrite(writeReq{mqttKey: batteryModeWriteKey, value: string(evcc.ModeNormal)})
+}
+
+// evccDue reports what is to be tried now: a normal that is owed, or a look
+// at an operation mode of unknown origin. It also stores a record the disk
+// refused before.
+func (c *Coordinator) evccDue(up bool) (owed, unknown bool) {
+	s := &c.evcc
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	owed = up && s.rec.held() && s.rec.Wanted == evcc.ModeNormal
+	unknown = up && !s.rec.held() && s.rec.OriginUnknown
+	now := c.deps.Now()
+	if now.Before(s.retryAt) || (!s.unsaved && !owed && !unknown) {
+		return false, false
+	}
+	s.retryAt = now.Add(s.backoff)
+	s.backoff = min(2*s.backoff, evccRetryLongest)
+	if s.unsaved {
+		c.saveEVCCLocked()
+	}
+	return owed, unknown
+}
+
+// evccReconnected makes an owed normal due: the inverter is back.
+func (c *Coordinator) evccReconnected() {
+	c.evcc.mu.Lock()
+	c.evcc.retrySoon(time.Time{})
+	c.evcc.mu.Unlock()
+}
+
+// evccWatchdogMinTick / evccWatchdogMaxTick bound evccLoop's check interval,
+// evccRetryFirst / evccRetryLongest the time between two attempts. Vars so tests
+// can shorten them.
 var (
 	evccWatchdogMinTick = time.Second
 	evccWatchdogMaxTick = 5 * time.Second
+	evccRetryFirst      = 5 * time.Second
+	evccRetryLongest    = time.Minute
 )

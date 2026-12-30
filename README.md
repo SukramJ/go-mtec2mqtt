@@ -392,8 +392,9 @@ Publish to `<name>/set/<serial>/<group>/<key>` — not retained. A plain
 value and `{"val": …}` are both accepted; an empty payload and a retained
 message are ignored. Switches take `true`/`false`, `1`/`0`, `on`/`off`,
 `yes`/`no` in any case; enumerations take the token in any case, a label
-in English or German, or the numeric register code; numbers are written
-as before (scaled, range-checked). A request the daemon refuses, or a
+in English or German, or the numeric register code; numbers are plain
+decimals, a percentage from 0 to 100. A code or value the register does not
+have is refused. A request the daemon refuses, or a
 write the inverter rejects, is logged at `warn` with its topic and
 payload. Nothing echoes the request: the new value appears on the status
 topic with the next poll.
@@ -497,7 +498,8 @@ The newest 20 reports per kind are kept in `$MTEC_DATA_DIR/diagreports`
 `$XDG_STATE_HOME/mtec2mqtt/diagreports` or
 `~/.local/state/mtec2mqtt/diagreports`; without a writable directory
 they stay in memory. In a container, mount a volume and set
-`MTEC_DATA_DIR`.
+`MTEC_DATA_DIR`. The data directory also keeps the evcc battery mode across a
+restart ([`docs/evcc.md`](./docs/evcc.md)).
 
 | Code | Who acts | Meaning |
 | --- | --- | --- |

@@ -35,7 +35,7 @@ every status value with `jq: .val`.
 | `battery/minsoc` | % | `on_grid_soc_limit` | the on-grid battery end SOC (register 52503), the lowest charge the inverter discharges to |
 | `battery/energy` | kWh | `battery_discharge_total` | discharged |
 | `battery/returnenergy` | kWh | `battery_charge_total` | charged |
-| `battery/batterymode` | — | — | `normal`, `holddischarge` or `charge`, as last commanded |
+| `battery/batterymode` | — | — | `normal`, `holddischarge` or `charge` as last carried out; `unknown` while the bridge cannot tell (below) |
 
 Each value is published with the read of its source register: power and
 state of charge every `REFRESH_NOW` (10 s), the phase powers in the
@@ -56,14 +56,42 @@ cannot ask an MQTT setter which modes it supports and refuses a
 The mapping is the one evcc's own `solinteg-gen3` template (which covers the
 Energybutler GEN3) uses. The bridge reads the operation mode before every
 change, writes only when it differs, and ignores a re-sent unchanged mode.
-The mode to restore is kept in memory: if the bridge restarts while the
-battery is held or charging, `normal` has nothing to restore and leaves the
-operation mode as it is — set it back in Home Assistant (`mode`) then.
+
+**The way back to normal.** Before the bridge writes `holddischarge` or
+`charge`, it stores the operation mode the inverter was in, the wanted mode
+and the time of the command in the data directory
+(`evcc-batterymode-<serial>.json` in `/data` of the add-on, in
+`$MTEC_DATA_DIR`, else in `$XDG_STATE_HOME/mtec2mqtt` or
+`~/.local/state/mtec2mqtt`). So `normal` finds the way back after a restart
+and after a write whose answer was lost. A `normal` that fails is tried again
+until it is carried out: as soon as the inverter is reachable again, and at
+most a minute apart otherwise, whatever `EVCC_BATTERYMODE_TIMEOUT` says.
+
+**Your own choice stays.** `normal` writes only while the inverter is in an
+operation mode the bridge itself sent. If you choose another one during a hold
+or charge (in the M-TEC app or with `mode`), it stays, `normal` writes
+nothing, and the next `holddischarge` or `charge` takes your mode as the one
+to restore. A repeated, unchanged mode does not override it. The bridge cannot
+see a choice of the very mode it sent: *UPS mode* during `charge` still ends
+with `normal`.
+
+**Without a data directory** (or without permission to write there, which is
+logged) all of this lives in memory and ends with a restart. A container needs
+a volume and `MTEC_DATA_DIR`, or the file is lost with the container. If the
+bridge starts without a stored state and finds *Economic* or *UPS mode*, it
+cannot know who set it: `batterymode` is `unknown`, `normal` and
+`EVCC_BATTERYMODE_TIMEOUT` leave the operation mode as it is, and you set it
+back in Home Assistant (`mode`). The same holds for the first start of this
+version during a hold. `unknown` ends when the inverter is in another mode.
+
+If you switch `EVCC_ENABLE` off while the battery is held or charging, the
+next start returns it to normal.
 
 `EVCC_BATTERYMODE_TIMEOUT` (seconds, default `0` = off; add-on option
 `evcc_batterymode_timeout`) returns the battery to normal when `holddischarge` or
 `charge` has not been re-sent for that long, so an evcc that stopped never
-leaves the battery locked. evcc sends a battery mode only when it changes;
+leaves the battery locked. The time goes on while the bridge is restarted
+(with a data directory, see above). evcc sends a battery mode only when it changes;
 the `watchdog` in the snippet below repeats it every half `timeout`. Set
 `EVCC_BATTERYMODE_TIMEOUT` to at least twice the watchdog `timeout`, e.g.
 `120`.
@@ -173,7 +201,8 @@ SOC limit switch (`on_grid_soc_switch`) is on; leave it out otherwise.
   instead: `2` while the bridge reaches the inverter, `1` when it does not,
   `0` when the bridge is down.
 - If evcc stops while the battery is held or charging, the watchdog stops
-  with it and `EVCC_BATTERYMODE_TIMEOUT` returns the battery to normal.
+  with it and `EVCC_BATTERYMODE_TIMEOUT` returns the battery to normal. With
+  the default `0` the battery stays as it is until evcc sends `normal`.
 
 ## The shared profile
 

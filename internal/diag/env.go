@@ -25,20 +25,30 @@ const Repository = "SukramJ/go-mtec2mqtt"
 // it, so a report about the inverter finds their records.
 const Subject = "inverter"
 
-// Dir is the directory the reports are kept in: <data>/diagreports, where
-// data is MTEC_DATA_DIR (the add-on sets /data), else the XDG state
-// directory. Empty when none can be found: the reports then stay in memory.
-func Dir(getenv func(string) string) string {
+// DataDir is the directory the bridge keeps its files in: MTEC_DATA_DIR (the
+// add-on sets /data), else <XDG state directory>/mtec2mqtt. Empty when none
+// can be found: everything then stays in memory.
+func DataDir(getenv func(string) string) string {
 	if d := getenv(config.EnvPrefix + "DATA_DIR"); d != "" {
-		return filepath.Join(d, "diagreports")
+		return d
 	}
 	if d := getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, config.AppDirName, "diagreports")
+		return filepath.Join(d, config.AppDirName)
 	}
 	if home := getenv("HOME"); home != "" {
-		return filepath.Join(home, ".local", "state", config.AppDirName, "diagreports")
+		return filepath.Join(home, ".local", "state", config.AppDirName)
 	}
 	return ""
+}
+
+// Dir is the directory the reports are kept in, <[DataDir]>/diagreports, or
+// empty without one.
+func Dir(getenv func(string) string) string {
+	d := DataDir(getenv)
+	if d == "" {
+		return ""
+	}
+	return filepath.Join(d, "diagreports")
 }
 
 // Install names how the bridge runs: the Home Assistant add-on (the
