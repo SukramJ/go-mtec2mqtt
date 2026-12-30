@@ -182,10 +182,7 @@ func (r *Reader) WriteRegisterByMQTT(ctx context.Context, name, value string) er
 //     such as "ON" and "OFF", every write of the switch is refused;
 //   - any other register takes a plain decimal number, scaled by the
 //     register's scale (the inverse of the read side) and within uint16; one
-//     in percent takes 0 to 100.
-//
-// No other limit is known: the catalogue has none for the current limits in
-// amperes, so those take whatever the register holds.
+//     in percent takes 0 to 100, one with a max in the catalogue 0 to that.
 //
 // The payload is trimmed first: MQTT publishers routinely append a newline
 // (`mosquitto_pub -f`, shell pipelines) or pad the value.
@@ -224,6 +221,11 @@ func EncodeWrite(reg *registers.Register, value string) (uint16, error) {
 		// ParseWriteValue has refused everything negative or not a number.
 		if f, err := strconv.ParseFloat(value, 64); err != nil || f > 100 {
 			return refuse(errors.New("a percentage is 0 to 100"))
+		}
+	}
+	if reg.Max != nil {
+		if f, err := strconv.ParseFloat(value, 64); err != nil || f > *reg.Max {
+			return refuse(fmt.Errorf("the highest value allowed is %v %s", *reg.Max, reg.Unit))
 		}
 	}
 	return raw, nil

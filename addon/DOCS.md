@@ -40,8 +40,8 @@ Everything else has sensible defaults; use the reference below to fine-tune.
 | `web_enable` | bool | `true` | Enable the diagnostic web UI (required for the Ingress panel). |
 | `web_user` | str | — | User the web UI asks for. Only together with `web_password`; see *Web UI by a mapped port* below. |
 | `web_password` | password | — | Password the web UI asks for. Only together with `web_user`. |
-| `charge_active_value` | int | `50` | Amperage written to the charge-limit register when the "Charge active" switch is first turned on (native register unit). |
-| `discharge_active_value` | int | `50` | Amperage written to the discharge-limit register when the "Discharge active" switch is first turned on. |
+| `charge_active_value` | int | `50` | Amperage written to the charge-limit register when the "Charge active" switch is first turned on (native register unit). At most 200 A is written. |
+| `discharge_active_value` | int | `50` | Amperage written to the discharge-limit register when the "Discharge active" switch is first turned on. At most 200 A is written. |
 | `evcc_enable` | bool | `false` | Publish the shared [evcc profile](https://github.com/SukramJ/go-mtec2mqtt/blob/main/docs/evcc.md): grid, PV and battery meters for evcc and its battery mode command. |
 | `evcc_batterymode_timeout` | int | `0` | Seconds after which a battery held or charging by evcc returns to normal unless evcc re-sends the mode; `0` = off. |
 | `debug` | bool | `false` | Verbose debug logging. |

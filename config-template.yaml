@@ -60,7 +60,8 @@ MODBUS_TIMEOUT: 5
 
 # What the "Charge active" and "Discharge active" switches write to the current
 # limit of the battery when they are switched on and the daemon has not seen
-# another limit since its start; off writes 0. In amperes, 1 to 6000.
+# another limit since its start; off writes 0. In amperes, 1 to 6000;
+# at most the register's max in registers.yaml (200) is written.
 CHARGE_ACTIVE_VALUE: 50
 DISCHARGE_ACTIVE_VALUE: 50
 

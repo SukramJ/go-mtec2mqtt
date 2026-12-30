@@ -470,16 +470,16 @@ func BitFieldValueTemplate(r *registers.Register, lang string) string {
 }
 
 // numberBounds is the min/max of a number entity whose unit is not a
-// percentage: the range the write path accepts for the register — a
-// uint16 after scaling (modbus.EncodeWrite), so 0..65535/scale.
+// percentage: what the register can hold, a uint16 after scaling, so
+// 0..65535/scale. A lower max of the catalogue is not used here: a reading
+// above it would be discarded. modbus.EncodeWrite refuses to write one.
 //
 // Home Assistant otherwise applies 0..100 (number/const.py
 // DEFAULT_MIN_VALUE/DEFAULT_MAX_VALUE) and discards a state outside it
 // with an error (mqtt/number.py `_message_received`), which is right for
 // the percentage limits and wrong for the charge and discharge current
-// limits in A: the register holds up to 6553.5, and the charge/discharge
-// "active" switches already write up to CHARGE_ACTIVE_VALUE's 6000. The
-// bound is the register's own, not a guess at what a given inverter
+// limits in A: the register holds up to 6553.5, and may hold a value
+// above the catalogue's max that the bridge did not write. The bound is the register's own, not a guess at what a given inverter
 // model allows. A percentage keeps Home Assistant's 0..100.
 func numberBounds(r *registers.Register) (lo, hi *float64) {
 	if r.Unit == "%" {

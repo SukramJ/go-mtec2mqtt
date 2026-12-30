@@ -61,6 +61,8 @@ reference for behaviour.
   `MQTT_FLOAT_FORMAT`) are ignored with a warning (`config.removedKeys`).
 - **Rounding**: floats go on the wire rounded to the register's
   `precision` (registers.yaml), default 3 decimals (`Register.Round`).
+- **Highest write value**: the register's `max` (registers.yaml), checked in
+  `modbus.EncodeWrite`; the synthetic switches are cut to it.
 
 ## Which model does which work
 

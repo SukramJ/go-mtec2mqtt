@@ -1,3 +1,16 @@
+# Unreleased
+
+## Changed
+
+- **Charge and discharge limit take at most 200 A.** A higher value is refused.
+  The "Charge active" and "Discharge active" switches write at most 200 A, also
+  when `CHARGE_ACTIVE_VALUE` or `DISCHARGE_ACTIVE_VALUE` is higher. 200 A is our
+  choice, not the manufacturer's: it is the factory default seen on two inverters
+  of one model, and we found no document with a maximum. An automation that sets
+  the limit to 0 and later restores a value above 200 A must restore 200, else
+  the limit stays 0. It is `max` of the two registers in
+  `registers.yaml`; a file of your own without it stays without the limit.
+
 # Version 4.7.0 (2026-12-30)
 
 ## Fixed

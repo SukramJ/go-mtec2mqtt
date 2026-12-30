@@ -221,7 +221,8 @@ MQTT discovery has no `unique_id` migration.
 
 Float values are rounded to **three decimals**; a register in
 `registers.yaml` can state its own `precision` (decimals, e.g.
-`precision: 1`).
+`precision: 1`), and the highest value a write may set (`max`, in the
+register's unit).
 
 **Removed in 3.0.0:** `MQTT_FLOAT_FORMAT` (replaced by `precision`),
 `MODBUS_FRAMER` and `MODBUS_RETRIES` (never read: the bridge speaks Modbus

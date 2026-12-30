@@ -51,7 +51,8 @@ func (c *Coordinator) handleVirtualWrite(ctx context.Context, v hass.VirtualSwit
 
 // activeTargetValue is the value written to the target register when the
 // switch is turned on: the last non-zero value seen on that register, or
-// the configured fallback when none has been observed yet.
+// the configured fallback when none has been observed yet; at most what the
+// catalogue allows for the register.
 func (c *Coordinator) activeTargetValue(v hass.VirtualSwitch) string {
 	c.lastActiveMu.Lock()
 	last := c.lastActive[v.TargetMQTT]
@@ -59,6 +60,10 @@ func (c *Coordinator) activeTargetValue(v hass.VirtualSwitch) string {
 	val := last
 	if val <= 0 {
 		val = float64(v.OnValue)
+	}
+	// Refused, the write would leave the limit at 0 and the battery blocked.
+	if reg := c.deps.Catalog.FindByMQTT(v.TargetMQTT); reg != nil && reg.Max != nil && val > *reg.Max {
+		val = *reg.Max
 	}
 	return strconv.FormatFloat(val, 'f', -1, 64)
 }
