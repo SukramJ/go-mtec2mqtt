@@ -16,15 +16,19 @@
 ## Changed
 
 - `evcc/battery/batterymode` can be `unknown`: after a start without a stored
-  state while the inverter is in Economic or UPS mode, and while a hold or
-  charge was sent but not confirmed. It was `normal` before.
+  state while the inverter is in Economic or UPS mode or its operation mode
+  cannot be read, and while a hold, a charge or the way back to normal was
+  sent but not confirmed. A mode sent again meanwhile is carried out. It was
+  `normal` before.
+- The web UI's write interface refuses a battery mode with `EVCC_ENABLE` off,
+  and until the inverter has been read at the start.
 - With `EVCC_ENABLE` switched off during a hold or charge, the next start
   returns the battery to normal.
 - **Commands keep to the register catalogue.** `<name>/set/…`, the web UI and
   `mtec-util` refuse a code that `registers.yaml` does not list for the
   register (`mode`), anything but on and off for a switch, a percentage outside
-  0 to 100, and a number that is not a plain decimal (`1e3`, `0x10`). Such a
-  value was written to the inverter before. If you use your own
+  0 to 100, and a number that is not a plain decimal (`1e3`). Such a value was
+  written to the inverter before. If you use your own
   `registers.yaml`: a writable register with `hass_value_items` accepts the
   codes listed there and no other. `charge_limit` and `discharge_limit` have no
   known upper limit and accept 0 to 6553.5 A as before.

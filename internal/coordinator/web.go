@@ -161,7 +161,9 @@ func copyValueItems(items map[int]string) map[int]string {
 // synchronously — the caller gets the actual outcome — and surfaces the
 // transport's typed errors (ErrUnknownRegister / ErrNotWritable /
 // ErrValueParse) for HTTP status mapping. Synthetic "active" switch keys
-// are routed through the same toggle logic the HA command path uses.
+// are routed through the same toggle logic the HA command path uses. The
+// battery mode is refused with EVCC_ENABLE off, and until the state of an
+// earlier run is loaded, as its MQTT command is.
 //
 // The command goes through the same queue as the HA /set path rather
 // than straight to the transport: two writes to one register issued at
@@ -170,6 +172,14 @@ func copyValueItems(items map[int]string) map[int]string {
 // of whichever won the race. One queue, one worker, one order.
 func (c *Coordinator) Write(ctx context.Context, mqttKey, value string) error {
 	if mqttKey == batteryModeWriteKey {
+		if !c.deps.Cfg.EVCCEnable {
+			// Nothing would show the mode, repeat a normal or end a hold.
+			return fmt.Errorf("%w: the battery mode needs EVCC_ENABLE", modbus.ErrNotWritable)
+		}
+		if _, ok := c.loadTopicParts(); !ok {
+			// loadEVCC is still to come and would replace the record.
+			return fmt.Errorf("%w: the inverter has not been read yet", modbus.ErrNotConnected)
+		}
 		mode, err := evcc.ParseMode(value)
 		if err != nil {
 			return fmt.Errorf("%w: %w", modbus.ErrValueParse, err)

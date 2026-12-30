@@ -438,6 +438,9 @@ func TestEVCCWorksWithoutAWritableDataDir(t *testing.T) {
 func TestEVCCWriteWithoutWorker(t *testing.T) {
 	c, reader, _, _ := buildEVCC(t, 257)
 	ctx := context.Background()
+	if err := c.tryInitFromStatic(ctx); err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		value string
 		want  int
@@ -451,5 +454,71 @@ func TestEVCCWriteWithoutWorker(t *testing.T) {
 	}
 	if err := c.Write(ctx, batteryModeWriteKey, "discharge"); !errors.Is(err, modbus.ErrValueParse) {
 		t.Fatalf("unknown mode: %v", err)
+	}
+}
+
+// A normal whose answer is lost may have been applied. Until that is settled
+// the published mode is unknown, and the mode sent again is carried out, not
+// taken for the one still in force.
+func TestEVCCModeAgainAfterAnUnconfirmedNormal(t *testing.T) {
+	for mode, code := range map[string]int{"holddischarge": 258, "charge": 259} {
+		t.Run(mode, func(t *testing.T) {
+			fastEVCC(t)
+			c, reader, stub, _ := buildEVCC(t, 257)
+			stop := startRun(t, c, stub)
+			defer stop()
+			stub.deliver(evccModeTopic, []byte(mode))
+			waitMode(t, reader, stub, code, mode)
+
+			reader.mu.Lock()
+			apply := reader.afterWrite
+			reader.afterWrite = func(key, value string) {
+				apply(key, value)
+				reader.readErr = modbus.ErrNotConnected // the link went with the answer
+			}
+			reader.mu.Unlock()
+			reader.loseAnswers(1)
+			stub.deliver(evccModeTopic, []byte("normal"))
+			waitMode(t, reader, stub, 257, "unknown")
+			time.Sleep(50 * time.Millisecond) // the remaining attempts
+			reader.mu.Lock()
+			reader.readErr, reader.afterWrite = nil, apply
+			reader.mu.Unlock()
+
+			// The clock stands still, so the bridge's own retry is not due.
+			stub.deliver(evccModeTopic, []byte(mode))
+			waitMode(t, reader, stub, code, mode)
+			stub.deliver(evccModeTopic, []byte("normal"))
+			waitMode(t, reader, stub, 257, "normal")
+		})
+	}
+}
+
+// With EVCC_ENABLE off nothing would end the mode or show it.
+func TestEVCCWriteRefusedWhenSwitchedOff(t *testing.T) {
+	c, reader, stub, _ := buildEVCC(t, 257)
+	c.deps.Cfg.EVCCEnable = false
+	stop := startRun(t, c, stub)
+	defer stop()
+	if err := c.Write(context.Background(), batteryModeWriteKey, "charge"); !errors.Is(err, modbus.ErrNotWritable) {
+		t.Errorf("err = %v, want ErrNotWritable", err)
+	}
+	if got := reader.snapshotWrites(); len(got) != 0 {
+		t.Errorf("writes %v, want none", got)
+	}
+}
+
+// Before the serial is known the state of an earlier run is not loaded, and
+// loading it would replace what a command had stored.
+func TestEVCCWriteRefusedBeforeTheStateIsLoaded(t *testing.T) {
+	c, reader, _, _ := buildEVCC(t, 257)
+	if err := c.Write(context.Background(), batteryModeWriteKey, "charge"); !errors.Is(err, modbus.ErrNotConnected) {
+		t.Errorf("err = %v, want ErrNotConnected", err)
+	}
+	if got := reader.snapshotWrites(); len(got) != 0 {
+		t.Errorf("writes %v, want none", got)
+	}
+	if rec := c.evcc.record(); rec.Wanted != "" || rec.held() {
+		t.Errorf("record %+v, want none", rec)
 	}
 }

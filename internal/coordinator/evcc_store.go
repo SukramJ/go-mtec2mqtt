@@ -30,7 +30,7 @@ type evccRecord struct {
 	// timeout; "" before the first one.
 	Wanted evcc.Mode `json:"wanted,omitempty"`
 	// Applied is the battery mode last confirmed; "" before the first one
-	// and while a hold or charge is sent but not confirmed.
+	// and while one is sent but not confirmed.
 	Applied evcc.Mode `json:"applied,omitempty"`
 	// Restore is the operation mode the inverter had before the hold or
 	// charge. It is set as long as that is owed to the inverter.
@@ -39,9 +39,10 @@ type evccRecord struct {
 	// force, and before a confirmation the one that may be. A mode that is
 	// neither was chosen by somebody else. Set together with Restore.
 	Sent []int `json:"sent,omitempty"`
-	// OriginUnknown says that the inverter was in Economic or UPS mode when
-	// the bridge started without a record, so nobody can tell whether the
-	// operator or an earlier run chose it.
+	// OriginUnknown says that the bridge started without a record and has not
+	// seen the inverter in a mode other than Economic and UPS since: it was in
+	// one of them, or its mode could not be read. Nobody can tell then whether
+	// the operator or an earlier run chose it.
 	OriginUnknown bool `json:"origin_unknown,omitempty"`
 	// LastCommand is when a battery mode command last arrived.
 	LastCommand time.Time `json:"last_command,omitzero"`

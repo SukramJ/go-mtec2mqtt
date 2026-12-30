@@ -177,7 +177,9 @@ func (r *Reader) WriteRegisterByMQTT(ctx context.Context, name, value string) er
 //
 //   - a register with value items takes one of their labels, in English or
 //     German (Home Assistant's select sends the label), or one of their codes;
-//   - a switch takes its two payloads (hass_payload_on/off, "1"/"0");
+//   - a switch takes its two payloads (hass_payload_on/off, "1"/"0"), which
+//     are written as the number they are. With payloads that are no numbers,
+//     such as "ON" and "OFF", every write of the switch is refused;
 //   - any other register takes a plain decimal number, scaled by the
 //     register's scale (the inverse of the read side) and within uint16; one
 //     in percent takes 0 to 100.
