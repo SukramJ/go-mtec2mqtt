@@ -28,7 +28,7 @@
   instance, the computer's name and home directory, and what a refused
   configuration names. Names any installation may have, such as `mqtt` or
   `localhost`, stay readable.
-- Library updates: go-bridgeui v0.10.0 (long log texts in a report are cut, at
+- Library updates: go-bridgeui v0.11.0 (long log texts in a report are cut, at
   most 64 pages follow the live values at the same time, an open page
   reconnects by itself after a restart), go-hamqtt v0.46.0, go-mqtt v1.10.0.
 
