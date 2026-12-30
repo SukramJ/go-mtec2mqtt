@@ -1,4 +1,4 @@
-# Unreleased
+# Version 4.8.0 (2026-12-30)
 
 ## Changed
 
