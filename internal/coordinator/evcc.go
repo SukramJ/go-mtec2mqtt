@@ -22,9 +22,10 @@ import (
 // PV and battery meters derived from every group read, and the battery
 // mode command.
 //
-// A battery mode other than normal puts the inverter into the operation
-// mode evcc's own template uses for it (Economic to hold, UPS to charge
-// from the grid). The mode the inverter was in before is remembered and
+// A battery mode other than normal puts the inverter into an operation mode
+// (register 50000): 258, Economic mode, to hold and 259, UPS mode, to charge.
+// What the inverter does in them is not verified here, see
+// [evcc.CodeEconomic]. The mode the inverter was in before is remembered and
 // written back when evcc returns to normal, so the operator's own setting
 // survives. What that needs is an [evccRecord], kept in the data directory
 // and stored before every write: a write whose answer is lost may have been
@@ -304,8 +305,9 @@ func (c *Coordinator) acceptBatteryMode(mode evcc.Mode) bool {
 		r.Wanted = mode
 		s.retrySoon(now.Add(evccRetryFirst))
 	}
-	// A repeat matters to the timeout only, and only roughly: evcc sends one
-	// every few seconds, which would wear out a memory card.
+	// A repeat matters to the timeout only, and only roughly: evcc's watchdog
+	// sends one every half its timeout (30 s with the snippet in docs/evcc.md),
+	// and a write for each would wear out a memory card.
 	timeout := c.deps.Cfg.EVCCBatteryModeTimeoutDuration()
 	if !same || (mode != evcc.ModeNormal && timeout > 0 && now.Sub(s.savedCommand) >= timeout/4) {
 		c.saveEVCCLocked()

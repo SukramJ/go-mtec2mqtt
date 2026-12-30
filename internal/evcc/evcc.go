@@ -112,9 +112,9 @@ type source struct {
 // sources is the whole mapping. The inverter reports grid power positive
 // while exporting (household consumption is inverter − grid), so grid
 // values are negated; PV and battery power already have evcc's sign
-// (battery positive while discharging). The same convention as evcc's own
-// solinteg-gen3 template, which covers the Energybutler GEN3; minsoc is
-// that template's minsoc too (52503, the on-grid battery end SOC).
+// (battery positive while discharging). minsoc is 52503, the on-grid battery
+// end SOC. The choice follows evcc's solinteg-gen3 template, which is not
+// recorded in this repository.
 var sources = []source{
 	{Item{RoleGrid, KeyPower}, "grid_power", -1},
 	{Item{RoleGrid, KeyPowerL1}, "grid_a", -1},
@@ -194,9 +194,11 @@ const StatusUnknown Mode = "unknown"
 // what an evcc.yaml declares as `batterymodes`.
 func Modes() []Mode { return []Mode{ModeNormal, ModeHold, ModeCharge} }
 
-// Inverter operation modes (register 50000) the battery modes map onto,
-// as evcc's solinteg-gen3 template maps them: Economic mode holds the
-// battery, UPS mode charges it from the grid.
+// Inverter operation modes (register 50000, named in registers.yaml) the
+// battery modes map onto: hold is 258, charge is 259. The mapping is meant to
+// be the one of evcc's solinteg-gen3 template. Neither that template nor what
+// the inverter does in the two modes is recorded in this repository, so both
+// are not verified here.
 const (
 	CodeGeneral  = 257
 	CodeEconomic = 258

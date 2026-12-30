@@ -45,7 +45,7 @@ every status item, a value is written only when it changes.
 
 | Command key | Payload | Effect |
 | --- | --- | --- |
-| `battery/batterymode` | `1`/`normal`, `2`/`holddischarge`, `3`/`charge` | `holddischarge` switches the inverter to *Economic mode* (no discharge), `charge` to *UPS mode* (charges from the grid); `normal` restores the operation mode the inverter had before |
+| `battery/batterymode` | `1`/`normal`, `2`/`holddischarge`, `3`/`charge` | `holddischarge` switches the inverter to *Economic mode* (258 in register 50000), `charge` to *UPS mode* (259); `normal` restores the operation mode the inverter had before |
 
 `hold`, evcc's name for `holddischarge` before 0.320, is still accepted.
 evcc's `holdcharge` (4) and `discharge` (5) have no inverter mode and are
@@ -53,8 +53,10 @@ refused; the snippet's `batterymodes` tells evcc so. evcc (since 0.316)
 cannot ask an MQTT setter which modes it supports and refuses a
 `batterymode` without that list.
 
-The mapping is the one evcc's own `solinteg-gen3` template (which covers the
-Energybutler GEN3) uses. The bridge reads the operation mode before every
+The mapping follows evcc's own `solinteg-gen3` template. Neither that template
+nor what the inverter does in the two modes is recorded in this repository, so
+it is not verified here that *Economic mode* stops the discharge and *UPS mode*
+charges from the grid; check it once on your inverter. The bridge reads the operation mode before every
 change, writes only when it differs, and ignores a re-sent unchanged mode.
 
 **The way back to normal.** Before the bridge writes `holddischarge` or
@@ -73,7 +75,9 @@ or charge (in the M-TEC app or with `mode`), it stays, `normal` writes
 nothing, and the next `holddischarge` or `charge` takes your mode as the one
 to restore. A repeated, unchanged mode does not override it. The bridge cannot
 see a choice of the very mode it sent: *UPS mode* during `charge` still ends
-with `normal`.
+with `normal`. The same holds after a `normal` whose answer was lost: until the
+bridge has carried it out, `batterymode` is `unknown`, and if you choose the
+mode the bridge had sent in that time, the repeated `normal` ends it.
 
 **Without a data directory** (or without permission to write there, which is
 logged) all of this lives in memory and ends with a restart. A container needs
@@ -82,7 +86,13 @@ bridge starts without a stored state and finds *Economic* or *UPS mode*, it
 cannot know who set it: `batterymode` is `unknown`, `normal` and
 `EVCC_BATTERYMODE_TIMEOUT` leave the operation mode as it is, and you set it
 back in Home Assistant (`mode`). The same holds for the first start of this
-version during a hold. `unknown` ends when the inverter is in another mode.
+version during a hold, and while the operation mode cannot be read at such a
+start. `unknown` ends when the bridge reads another mode.
+
+So `batterymode` is `unknown` in three cases: a mode or the way back to normal
+was sent and not confirmed; the bridge started without a stored state and found
+*Economic* or *UPS mode*; or it started without one and could not read the
+operation mode.
 
 If you switch `EVCC_ENABLE` off while the battery is held or charging, the
 next start returns it to normal.
