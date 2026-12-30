@@ -38,6 +38,8 @@ Everything else has sensible defaults; use the reference below to fine-tune.
 | `device_name` | str | `""` | Optional friendly name for this inverter. When set, it becomes the Home Assistant device name (instead of the generic "MTEC EnergyButler") and is slugged into every entity's entity-id seed, so HA seeds fresh entity ids like `sensor.<device_name>_grid_power` — handy to tell multiple inverters apart. The seed is the slugified English register name, never the localised display name, so entity ids stay language-independent; only the display name follows `language`. The entity `unique_id` is left unchanged, so enabling this on an existing install does not orphan established entities; only newly created ones pick up the nicer id. Leave empty to keep the previous behaviour. MQTT topics also stay keyed on the inverter serial. |
 | `language` | list(en\|de) | `en` | UI / entity naming language. Entity ids stay language-independent, so switching never re-creates entities. |
 | `web_enable` | bool | `true` | Enable the diagnostic web UI (required for the Ingress panel). |
+| `web_user` | str | — | User the web UI asks for. Only together with `web_password`; see *Web UI by a mapped port* below. |
+| `web_password` | password | — | Password the web UI asks for. Only together with `web_user`. |
 | `charge_active_value` | int | `50` | Amperage written to the charge-limit register when the "Charge active" switch is first turned on (native register unit). |
 | `discharge_active_value` | int | `50` | Amperage written to the discharge-limit register when the "Discharge active" switch is first turned on. |
 | `evcc_enable` | bool | `false` | Publish the shared [evcc profile](https://github.com/SukramJ/go-mtec2mqtt/blob/main/docs/evcc.md): grid, PV and battery meters for evcc and its battery mode command. |
@@ -48,6 +50,14 @@ Fixed by the add-on (not user-configurable): the web UI binds to `0.0.0.0:8080`
 for Ingress, and `hass_base_topic` stays at Home Assistant's default
 (`homeassistant`). The refresh intervals use the daemon
 defaults; run the standalone binary / Docker image if you need to tune those.
+
+## Web UI by a mapped port
+
+Without a password the web UI is served through the Home Assistant panel
+(Ingress) only. A port assigned under *Network* then answers "this page does
+not serve your address". To open the page by that port, set both `web_user`
+and `web_password`; the panel then asks for them too. With only one of the two
+set, the add-on does not start, and its log names `WEB_USER and WEB_PASSWORD`.
 
 ## MQTT topics
 
@@ -126,8 +136,9 @@ bug form prefilled and copies the report; with it, the debug log and the
 register values are not needed. For a missing or wrong value, "Create
 device profile" and a learn recording go into the *Device support* form.
 The passwords are never in a report; the public variant hashes the
-inverter's address and serial number and the broker. The newest 20 reports
-per kind are kept in `/data/diagreports`.
+inverter's address and serial number, the broker, the accounts and the names
+you gave the device and the instance. The newest 20 reports per kind are kept
+in `/data/diagreports`.
 
 ## TLS / secure MQTT
 

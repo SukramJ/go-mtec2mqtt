@@ -22,6 +22,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -139,18 +140,29 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	}()
 
 	// --- config ---
+	// What the reports must leave out, before anything can log it; the
+	// computer's names before the first path is logged, and a refused
+	// configuration's too, because the error quotes its values.
+	startup.Recorder().Identify("config", diag.MachineIdentifiers()...)
+	leaveOut := func(cfg *config.Config) []string {
+		if capture != nil {
+			capture.Redactor().AddSecret(diag.Secrets(cfg)...)
+		}
+		ids := diag.Identifiers(cfg)
+		startup.Recorder().Identify("config", ids...)
+		return ids
+	}
 	step := startup.Recorder().Step(diag.StepConfig)
 	cfg, err := loadConfig(configPath, logger)
+	if refused, ok := errors.AsType[*config.ValidationError](err); ok && refused.Config != nil {
+		leaveOut(refused.Config)
+	}
 	step.End(err)
 	if err != nil {
 		return err
 	}
 	cfgRef.Store(cfg)
-	if capture != nil {
-		capture.Redactor().AddSecret(diag.Secrets(cfg)...)
-	}
-	ids := diag.Identifiers(cfg)
-	startup.Recorder().Identify("config", ids...)
+	ids := leaveOut(cfg)
 	if cfg.Debug {
 		level.Set(slog.LevelDebug)
 	}
@@ -345,10 +357,10 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// --- mqtt-smarthome instance: <name>/info and the maintenance topics ---
 	//
 	// Restart is honoured only where a supervisor starts the process again
-	// after a clean exit: MTEC_SUPERVISED decides when set (1/true, 0/false),
-	// otherwise systemd, Kubernetes or a container marker counts. Anything
-	// else refuses it at warn, because without a supervisor a restart is a
-	// stop.
+	// after a clean exit: MTEC_SUPERVISED decides when set (1/true, 0/false;
+	// the unit of script/install.sh sets 1), otherwise Kubernetes or a
+	// container marker counts. Anything else refuses it at warn, because
+	// without a supervisor a restart is a stop.
 	//
 	// `maintenance/set/report` cuts the inverter's device report when the
 	// reports are kept; the profile reader is the coordinator's, set below
@@ -468,14 +480,8 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// Run the coordinator and the web server together; either returning
 	// (a fatal coordinator error or a web bind failure) cancels the other
 	// via the shared context.
-	webCfg := web.Config{
-		Bind:     cfg.WebBind,
-		User:     cfg.WebUser,
-		Password: cfg.WebPassword,
-		Language: cfg.Language,
-		Logger:   logger,
-		Reports:  reports,
-	}
+	webCfg := webConfig(cfg)
+	webCfg.Logger, webCfg.Reports = logger, reports
 	if reports != nil {
 		webCfg.Onboarding = c.Onboarding()
 	}
@@ -485,6 +491,35 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	g.Go(func() error { return c.Run(gctx) })
 	g.Go(func() error { return webSrv.Run(gctx) })
 	return g.Wait()
+}
+
+// webConfig is the web server's part of the configuration.
+func webConfig(cfg *config.Config) web.Config {
+	return web.Config{
+		Bind:           cfg.WebBind,
+		User:           cfg.WebUser,
+		Password:       cfg.WebPassword,
+		AllowedHosts:   cfg.WebAllowedHosts,
+		TrustedProxies: cfg.WebTrustedProxyPrefixes(),
+		AllowedPeers:   webPeers(cfg),
+		Language:       cfg.Language,
+	}
+}
+
+// webPeers are the addresses that may open the page: WEB_ALLOWED_PEERS and,
+// when that is set, the bridge's own, because --healthcheck asks the page
+// from there: loopback, and the address in WEB_BIND.
+func webPeers(cfg *config.Config) []netip.Prefix {
+	peers := cfg.WebAllowedPeerPrefixes()
+	if len(peers) == 0 {
+		return nil
+	}
+	peers = append(peers, netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("::1/128"))
+	if bind, err := netip.ParseAddrPort(cfg.WebBind); err == nil && !bind.Addr().IsUnspecified() {
+		addr := bind.Addr().Unmap().WithZone("")
+		peers = append(peers, netip.PrefixFrom(addr, addr.BitLen()))
+	}
+	return peers
 }
 
 // packetClient is what [packetHooks] reads off the MQTT client.

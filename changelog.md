@@ -1,3 +1,37 @@
+# Unreleased
+
+## Added
+
+- **Who may open the web UI**: `WEB_ALLOWED_HOSTS`, `WEB_TRUSTED_PROXIES` and
+  `WEB_ALLOWED_PEERS` (also as `MTEC_…`, separated by commas) name the hosts
+  the page is opened by, the proxies that sign their users in and the
+  addresses that may connect.
+- **Add-on options `web_user` and `web_password`**: the web UI asks for them,
+  in the Home Assistant panel too.
+
+## Changed
+
+- **Opening the web UI by a name needs a setting.** Without `WEB_USER` and
+  `WEB_PASSWORD` the page answers when it is opened by IP address, as
+  `localhost` or by the name in `WEB_BIND`. If you open it by another name or
+  through a reverse proxy, add that name to `WEB_ALLOWED_HOSTS` or set a user
+  and a password.
+- **Add-on: a mapped port needs a password.** Without `web_password` the web UI
+  is served through the Home Assistant panel only. To open it by a port
+  assigned under *Network*, set `web_user` and `web_password`.
+- **systemd: the MQTT restart command needs `MTEC_SUPERVISED=1`.** The service
+  of `script/install.sh` now has it, with `Restart=always`. **Run the installer
+  again** to get the new unit; it leaves `config.yaml` alone. A unit of your
+  own needs both lines, otherwise `<name>/maintenance/set/restart` is refused.
+  Containers and Kubernetes are detected as before.
+- The public variant of a diagnostic report also hashes the name of the
+  instance, the computer's name and home directory, and what a refused
+  configuration names. Names any installation may have, such as `mqtt` or
+  `localhost`, stay readable.
+- Library updates: go-bridgeui v0.10.0 (long log texts in a report are cut, at
+  most 64 pages follow the live values at the same time, an open page
+  reconnects by itself after a restart), go-hamqtt v0.46.0, go-mqtt v1.10.0.
+
 # Version 4.5.0 (2026-12-24)
 
 ## Fixed

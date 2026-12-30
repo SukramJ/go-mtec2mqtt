@@ -67,6 +67,10 @@ sudo nano /etc/go-mtec2mqtt/config.yaml   # edit MQTT credentials, refresh inter
 sudo systemctl restart go-mtec2mqtt       # after editing
 ```
 
+The unit starts the daemon again after every exit (`Restart=always`) and says
+so with `MTEC_SUPERVISED=1`, so that the MQTT restart command works; for a unit
+of your own see [Maintenance topics](#maintenance-topics).
+
 ### Docker
 
 ```bash
@@ -235,6 +239,28 @@ three evcc meters (grid, PV, battery) with evcc's units and signs, under
 [go-zendure2mqtt](https://github.com/SukramJ/go-zendure2mqtt); the
 `evcc.yaml` snippet and the details are in [`docs/evcc.md`](./docs/evcc.md).
 
+### Who may open the web UI
+
+`WEB_ENABLE: true` serves the web UI on `WEB_BIND` (`127.0.0.1:8080`). With
+`WEB_USER` and `WEB_PASSWORD` the page asks for them. Without them it
+answers when it is opened by IP address, as `localhost` or by the name in
+`WEB_BIND`; any other name gets a 403. Set a key when the page is opened by a
+name (`http://nas.local:8080`) or through a reverse proxy and has no
+credentials: the name goes into `WEB_ALLOWED_HOSTS`. `WEB_TRUSTED_PROXIES` is
+for a proxy that signs its users in and passes the browser's `Host` header on.
+
+```yaml
+WEB_ALLOWED_HOSTS: [nas.local]
+WEB_TRUSTED_PROXIES: ["192.168.1.10"]
+WEB_ALLOWED_PEERS: ["192.168.1.0/24"]
+```
+
+`WEB_ALLOWED_PEERS` limits who may connect at all, with and without
+credentials; a proxy has to be listed there too. The bridge's own computer
+always may, because the container's health check asks the page. As environment
+variables the lists are separated by commas:
+`MTEC_WEB_ALLOWED_HOSTS=nas.local,inverter.local`.
+
 ### Maintenance topics
 
 On by default (mqtt-smarthome §7), so tools such as the Smart Home Engine
@@ -253,12 +279,13 @@ MQTT_MAINTENANCE: true       # false switches all of them off
 MQTT_STATS_INTERVAL: 60      # seconds; 0 switches the stats off
 ```
 
-Whether a supervisor restarts the daemon is detected: systemd as the
-parent process, Kubernetes, or a container counts. Set
-`MTEC_SUPERVISED=1` to state it, or `MTEC_SUPERVISED=0` to refuse the
-restart — a container started **without** a restart policy is detected as
-supervised, and a restart there is a stop. The Home Assistant add-on sets
-`MTEC_SUPERVISED=0`.
+Whether a supervisor restarts the daemon is detected in Kubernetes and in a
+container. systemd is not detected: the unit of `script/install.sh` sets
+`MTEC_SUPERVISED=1`, and a unit of your own needs `Restart=always` and
+`Environment=MTEC_SUPERVISED=1`, otherwise the restart is refused. Set
+`MTEC_SUPERVISED=0` to refuse the restart — a container started **without** a
+restart policy is detected as supervised, and a restart there is a stop. The
+Home Assistant add-on sets `MTEC_SUPERVISED=0`.
 
 > **Security:** anyone who may publish on the broker can restart the
 > daemon or raise its log level. Use broker authentication and per-client
@@ -272,7 +299,8 @@ var — useful in Docker / systemd setups:
 MTEC_MQTT_PASSWORD='change-me' ./bin/mtec2mqtt
 ```
 
-Bool / int / float values are coerced; everything else stays a string.
+Bool / int / float values are coerced, lists (`WEB_ALLOWED_HOSTS`, …) are
+separated by commas; everything else stays a string.
 
 ## MQTT topic layout
 
@@ -445,7 +473,9 @@ codes reads it into a diagnosis with who acts and what to try. The web UI
 lists the reports under **Diagnostics**; "Open issue" opens the bug form
 prefilled and copies the report for pasting. No variant carries a
 password — they are masked on the console log too; the public one also
-hashes `MODBUS_IP`, the broker and the inverter's serial number.
+hashes `MODBUS_IP`, the inverter's serial number, the broker, the accounts,
+the names you gave the device and the instance, and the computer's name and
+home directory.
 
 When the inverter accepts the connection but does not answer the first
 read under `MODBUS_SLAVE`, the bridge runs a **unit-id probe** once: with

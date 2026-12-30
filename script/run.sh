@@ -133,6 +133,22 @@ export MTEC_DATA_DIR="/data"
 MTEC_WEB_ENABLE="$(bashio::config 'web_enable')"
 export MTEC_WEB_ENABLE
 export MTEC_WEB_BIND="0.0.0.0:8080"
+# Ingress connects from the Supervisor's address, under whatever name Home
+# Assistant is opened by.
+export MTEC_WEB_TRUSTED_PROXIES="172.30.32.2/32"
+if bashio::config.has_value 'web_user'; then
+  MTEC_WEB_USER="$(bashio::config 'web_user')"
+  export MTEC_WEB_USER
+fi
+# Without a password the page serves Ingress only, also when its port is
+# mapped. One of the two options without the other is refused by the
+# daemon's config validation.
+if bashio::config.has_value 'web_password'; then
+  MTEC_WEB_PASSWORD="$(bashio::config 'web_password')"
+  export MTEC_WEB_PASSWORD
+else
+  export MTEC_WEB_ALLOWED_PEERS="172.30.32.2/32"
+fi
 
 bashio::log.info "Configuration prepared; MQTT server: ${MTEC_MQTT_SERVER}:${MTEC_MQTT_PORT} (TLS: ${MTEC_MQTT_TLS:-false}), Modbus: ${MTEC_MODBUS_IP}:${MTEC_MODBUS_PORT}"
 bashio::log.info "Web UI bound to ${MTEC_WEB_BIND} (served via Ingress)."

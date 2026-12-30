@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,6 +35,11 @@ type Config struct {
 	// User / Password enable HTTP Basic auth when either is non-empty.
 	User     string
 	Password string
+	// AllowedHosts, TrustedProxies and AllowedPeers say who may open the
+	// page; see [bridgeui.Options].
+	AllowedHosts   []string
+	TrustedProxies []netip.Prefix
+	AllowedPeers   []netip.Prefix
 	// Language is LANGUAGE: "de" or English.
 	Language string
 	// Logger is optional; nil → slog.Default().
@@ -72,16 +78,19 @@ func New(cfg Config, backend Backend) *bridgeui.Server {
 		panic("web: " + err.Error())
 	}
 	return bridgeui.New(bridgeui.Options{
-		Bind:         cfg.Bind,
-		User:         cfg.User,
-		Password:     cfg.Password,
-		Realm:        "mtec2mqtt",
-		Logger:       cfg.Logger,
-		Language:     cfg.Language,
-		Layout:       layout,
-		Translations: tr,
-		Reports:      cfg.Reports,
-		Onboarding:   cfg.Onboarding,
+		Bind:           cfg.Bind,
+		User:           cfg.User,
+		Password:       cfg.Password,
+		AllowedHosts:   cfg.AllowedHosts,
+		TrustedProxies: cfg.TrustedProxies,
+		AllowedPeers:   cfg.AllowedPeers,
+		Realm:          "mtec2mqtt",
+		Logger:         cfg.Logger,
+		Language:       cfg.Language,
+		Layout:         layout,
+		Translations:   tr,
+		Reports:        cfg.Reports,
+		Onboarding:     cfg.Onboarding,
 	}, &adapter{b: backend})
 }
 

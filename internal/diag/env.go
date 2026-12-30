@@ -6,7 +6,9 @@ package diag
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/SukramJ/go-bridgeui/diagreport"
@@ -125,7 +127,39 @@ var SecretKeys = []string{"password", "mqtt_password", "web_password", "token", 
 
 // Identifiers are the configuration's identifying values the public
 // variant hashes in every report: the inverter's address, the broker, the
-// account names and the device name.
+// accounts, the names of the device and the instance, who may open the
+// page, and [MachineIdentifiers].
 func Identifiers(cfg *config.Config) []string {
-	return NonEmpty([]string{cfg.ModbusIP, cfg.MQTTServer, cfg.MQTTLogin, cfg.WebUser, cfg.DeviceName})
+	ids := []string{cfg.ModbusIP, cfg.MQTTServer, cfg.MQTTLogin, cfg.WebUser, cfg.DeviceName, cfg.MQTTTopic}
+	ids = slices.Concat(ids, cfg.WebAllowedHosts, cfg.WebTrustedProxies, cfg.WebAllowedPeers)
+	return append(particular(ids), MachineIdentifiers()...)
+}
+
+// MachineIdentifiers are the names of the computer the bridge runs on: its
+// host name, and the home directory with its user, which a path in the log
+// may show. They are known before the configuration is.
+func MachineIdentifiers() []string {
+	var ids []string
+	if host, err := os.Hostname(); err == nil {
+		ids = append(ids, host)
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "/" && home != "/root" {
+		ids = append(ids, home, filepath.Base(home))
+	}
+	return particular(ids)
+}
+
+// commonNames are names any installation may have. They identify nobody,
+// and hashing them would make the log's own words unreadable.
+var commonNames = map[string]bool{
+	"mtec": true, "mtec2mqtt": true, "aiomtec2mqtt": true, "inverter": true, "mqtt": true, "homeassistant": true,
+	"localhost": true, "core-mosquitto": true, "nonroot": true,
+}
+
+// particular drops the empty and the common names.
+func particular(names []string) []string {
+	return slices.DeleteFunc(names, func(n string) bool {
+		n = strings.ToLower(strings.TrimSpace(n))
+		return n == "" || commonNames[n]
+	})
 }

@@ -105,6 +105,17 @@ WEB_ENABLE: false
 WEB_BIND: 127.0.0.1:8080
 WEB_USER: ""
 WEB_PASSWORD: ""
+# Without a user and a password the page answers for its IP address and
+# localhost. Name the hosts it is opened by, without a port, when that is a
+# name or a reverse proxy: [nas.local]. MTEC_WEB_ALLOWED_HOSTS and the two
+# below separate the entries with commas.
+# WEB_ALLOWED_HOSTS: []
+# Addresses or CIDR prefixes of proxies that sign their users in and pass the
+# Host header on: ["192.168.1.10"].
+# WEB_TRUSTED_PROXIES: []
+# Addresses or CIDR prefixes that may connect, a proxy included:
+# ["192.168.1.0/24"]. Empty = every address.
+# WEB_ALLOWED_PEERS: []
 
 # ---- evcc -----------------------------------------------------------------
 
