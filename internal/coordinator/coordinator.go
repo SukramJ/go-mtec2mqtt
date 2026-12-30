@@ -766,8 +766,8 @@ var errStructuredSet = errors.New("coordinator: structured set payload, this ite
 //   - a register with value items: its token (the English label) in any
 //     case, or a label in either language, written as that token;
 //   - everything else, and anything the conversions above do not read
-//     — a numeric enum code, a switch value "5" — unchanged, so the write
-//     path decides as it always did.
+//     — a numeric enum code, a switch value "5" — unchanged: the write path
+//     (modbus.EncodeWrite) accepts or refuses it.
 func (c *Coordinator) setValue(mqttKey string, v publisher.SetValue) (string, error) {
 	if v.Structured() {
 		return "", errStructuredSet

@@ -4,10 +4,12 @@
 package modbus
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"math"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -154,50 +156,75 @@ func (r *Reader) ReadRegister(ctx context.Context, key string) (any, error) {
 }
 
 // WriteRegisterByMQTT writes value to the register whose MQTT suffix
-// matches name. The value goes through this coercion pipeline:
-//
-//  1. If the register has a value_items map and value matches one of
-//     the human-readable labels, the corresponding integer code is
-//     used instead (Home Assistant select widgets send the label).
-//  2. Numeric value strings are parsed (int wins over float; the float
-//     branch then truncates to an integer).
-//  3. The configured Scale is applied as multiplication (the symmetric
-//     inverse of the read-side division).
-//  4. The final value is range-checked to fit in uint16 before being
-//     handed to the wire.
-//
-// The payload is trimmed first: MQTT publishers routinely append a
-// newline (`mosquitto_pub -f`, shell pipelines) or pad the value, and an
-// untrimmed "30\n" would miss both the value_items lookup and the
-// numeric parse. Mirrors the trimming in internal/coordinator.
+// matches name, as [EncodeWrite] reads it.
 //
 // Returns ErrUnknownRegister, ErrNotWritable, or ErrValueParse for the
 // well-defined failure modes; other errors come from the transport.
 func (r *Reader) WriteRegisterByMQTT(ctx context.Context, name, value string) error {
-	value = strings.TrimSpace(value)
 	reg, err := r.writable(name)
 	if err != nil {
 		return err
 	}
-
-	// 1) value_items reverse lookup (HA select payload → modbus code).
-	// Accept the English or the localised (German) label so a translated
-	// select option round-trips regardless of the configured language.
-	if code, ok := reg.CodeForLabel(value); ok {
-		if code < 0 || code > 0xFFFF {
-			return fmt.Errorf("%w: mqtt=%q value_items code %d out of uint16 range",
-				ErrValueParse, name, code)
-		}
-		return r.client.WriteSingleRegister(ctx, reg.Address, uint16(code))
-	}
-	// Fall through — caller may have sent the numeric code directly.
-
-	// 2/3) numeric parse + scale.
-	raw, err := ParseWriteValue(value, reg.Scale)
+	raw, err := EncodeWrite(reg, value)
 	if err != nil {
-		return fmt.Errorf("%w: mqtt=%q value=%q: %w", ErrValueParse, name, value, err)
+		return err
 	}
 	return r.client.WriteSingleRegister(ctx, reg.Address, raw)
+}
+
+// EncodeWrite turns a write value into the register's word and refuses, with
+// ErrValueParse, what the catalogue does not allow for it:
+//
+//   - a register with value items takes one of their labels, in English or
+//     German (Home Assistant's select sends the label), or one of their codes;
+//   - a switch takes its two payloads (hass_payload_on/off, "1"/"0");
+//   - any other register takes a plain decimal number, scaled by the
+//     register's scale (the inverse of the read side) and within uint16; one
+//     in percent takes 0 to 100.
+//
+// No other limit is known: the catalogue has none for the current limits in
+// amperes, so those take whatever the register holds.
+//
+// The payload is trimmed first: MQTT publishers routinely append a newline
+// (`mosquitto_pub -f`, shell pipelines) or pad the value.
+//
+// Exported so mtec-util's direct write branch keeps to the same limits.
+func EncodeWrite(reg *registers.Register, value string) (uint16, error) {
+	value = strings.TrimSpace(value)
+	refuse := func(why error) (uint16, error) {
+		return 0, fmt.Errorf("%w: register %s (%s) value=%q: %w", ErrValueParse, reg.Key, reg.MQTT, value, why)
+	}
+	switch {
+	case reg.HassValueItems != nil:
+		code, ok := reg.CodeForLabel(value)
+		if !ok {
+			n, err := strconv.Atoi(value)
+			if _, listed := reg.HassValueItems[n]; err != nil || !listed {
+				return refuse(errors.New("neither a label nor a code of this register"))
+			}
+			code = n
+		}
+		if code < 0 || code > 0xFFFF {
+			return refuse(fmt.Errorf("value_items code %d out of uint16 range", code))
+		}
+		return uint16(code), nil
+	case reg.HassComponentType == "switch":
+		on, off := cmp.Or(reg.HassPayloadOn, "1"), cmp.Or(reg.HassPayloadOff, "0")
+		if value != on && value != off {
+			return refuse(fmt.Errorf("a switch takes %q or %q", on, off))
+		}
+	}
+	raw, err := ParseWriteValue(value, reg.Scale)
+	if err != nil {
+		return refuse(err)
+	}
+	if reg.Unit == "%" {
+		// ParseWriteValue has refused everything negative or not a number.
+		if f, err := strconv.ParseFloat(value, 64); err != nil || f > 100 {
+			return refuse(errors.New("a percentage is 0 to 100"))
+		}
+	}
+	return raw, nil
 }
 
 // WriteRawByMQTT writes raw, unscaled and unchecked, to the register whose
@@ -227,11 +254,17 @@ func (r *Reader) writable(name string) (*registers.Register, error) {
 	return reg, nil
 }
 
-// ParseWriteValue coerces a write value: int wins over float, dots flip
-// to float-parse, scale multiplies, final cast narrows to uint16.
-// Exported so mtec-util's direct write branch applies the exact same
-// coercion as the daemon write path.
+// plainDecimal is a number as people write it: no exponent, no hexadecimal,
+// no "inf" or "nan", all of which strconv.ParseFloat reads too.
+var plainDecimal = regexp.MustCompile(`^[+-]?(\d+(\.\d*)?|\.\d+)$`)
+
+// ParseWriteValue coerces a plain decimal number: int wins over float, dots
+// flip to float-parse, scale multiplies, final cast narrows to uint16. The
+// limits of a register are [EncodeWrite]'s.
 func ParseWriteValue(s string, scale int) (uint16, error) {
+	if !plainDecimal.MatchString(s) {
+		return 0, errors.New("not a plain decimal number")
+	}
 	if scale < 1 {
 		scale = 1
 	}
