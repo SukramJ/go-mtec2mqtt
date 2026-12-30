@@ -38,6 +38,7 @@ values over MQTT and writes commands back.
 | Maintenance topics | on | the broker's access control | go-hamqtt `publisher` |
 | Modbus answers | on | frame checks of go-modbus, decoding by the catalogue | `internal/modbus/`, `internal/coordinator/process.go` |
 | Register catalogue `registers.yaml` | on, read at start | validation | `internal/registers/load.go` |
+| Stored battery mode `evcc-batterymode-<serial>.json` in `MTEC_DATA_DIR` | read at start | readable by the bridge's user only; version, serial and values checked | `internal/coordinator/evcc_store.go` |
 | Web page and its API, reports included | standalone off and bound to loopback; add-on on, Ingress only until a password is set | go-bridgeui: Basic auth, Host, peer and same-origin checks | `internal/web/web.go` |
 | Configuration file, environment, add-on options | on | validation | `internal/config/`, `script/run.sh` |
 | Installer, run as root through a pipe | on demand | checksum of the release | `script/install.sh` |
