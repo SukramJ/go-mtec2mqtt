@@ -147,8 +147,8 @@ numbers.
 
 | # | Slice (event, process) | Files | Catalogue topics | Last audit |
 | --- | --- | --- | --- | --- |
-| 1 | Upgrade, downgrade or restore, with the files, options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/registers/`, `registers.yaml`, `internal/coordinator/evcc_store.go`, `script/`, `addon/`, `Dockerfile` | A, B, J, L | |
-| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/mtec2mqtt/main.go`, `internal/coordinator/` | E, I, L | |
-| 3 | The inverter goes and comes back, at start or while running, with commands in between | `internal/coordinator/`, `internal/modbus/` | E, H, I | |
-| 4 | The bridge starts, stops, crashes or cannot write | `cmd/mtec2mqtt/main.go`, `internal/coordinator/evcc.go`, `internal/coordinator/evcc_store.go`, `internal/diag/`, `script/`, `addon/` | C, D, I, J | |
-| 5 | Months of running, with many commands and callbacks that wait | `internal/coordinator/`, `internal/state/`, `internal/web/` | F, G, H | |
+| 1 | Upgrade, downgrade or restore, with the files, options and retained topics of the older version | `internal/config/`, `internal/hass/`, `internal/registers/`, `registers.yaml`, `internal/coordinator/evcc_store.go`, `script/`, `addon/`, `Dockerfile` | A, B, J, L | 2027-01-01, 5acb4b7 |
+| 2 | The broker or Home Assistant goes and comes back, at start or while running | `cmd/mtec2mqtt/main.go`, `internal/coordinator/` | E, I, L | 2027-01-01, 5acb4b7 |
+| 3 | The inverter goes and comes back, at start or while running, with commands in between | `internal/coordinator/`, `internal/modbus/` | E, H, I | 2027-01-01, 5acb4b7 |
+| 4 | The bridge starts, stops, crashes or cannot write | `cmd/mtec2mqtt/main.go`, `internal/coordinator/evcc.go`, `internal/coordinator/evcc_store.go`, `internal/diag/`, `script/`, `addon/` | C, D, I, J | 2027-01-01, 5acb4b7 |
+| 5 | Months of running, with many commands and callbacks that wait | `internal/coordinator/`, `internal/state/`, `internal/web/` | F, G, H | 2027-01-01, 5acb4b7 |
