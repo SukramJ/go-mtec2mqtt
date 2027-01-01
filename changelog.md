@@ -22,6 +22,8 @@
   a `registers.yaml` you changed for good, in `/etc/go-mtec2mqtt`.
 - While the inverter or the broker is away the log holds one line for it, not one
   per try and value.
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3, go-modbus v0.4.2.
 
 ## Fixed
 
