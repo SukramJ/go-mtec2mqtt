@@ -388,7 +388,7 @@ func TestRetainedCommandsAreNotDelivered(t *testing.T) {
 // settings.
 func TestCheckDisjointRefusesASelfEcho(t *testing.T) {
 	c, _, _, _ := buildDeps(t, false)
-	c.serialNo = "MTEC-TEST-001"
+	c.topicBase.Store(topicParts{root: "MTEC", serial: "MTEC-TEST-001"})
 
 	// The real wiring is disjoint.
 	if err := c.checkCommandDisjoint(); err != nil {
@@ -491,8 +491,8 @@ func TestPublishOnlineReopensTheDiscoveryGate(t *testing.T) {
 	// fires OnConnect.
 	c.PublishOnline(context.Background())
 	if c.discoverySent.Load() {
-		t.Error("discovery is still marked sent after a reconnect; discoveryRepublisher " +
-			"never fires and the device is never re-announced")
+		t.Error("discovery is still marked sent after a reconnect; the discovery loop " +
+			"never runs and the device is never re-announced")
 	}
 
 	// And the republish actually writes, rather than being deduped away by

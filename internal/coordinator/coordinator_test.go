@@ -146,13 +146,29 @@ type stubModbus struct {
 	connectCalls atomic.Int32
 	closeCalls   atomic.Int32
 	connected    atomic.Bool
-	connectErr   error
+	connectErr   atomic.Pointer[error]
+}
+
+// confirm puts c on an open connection to its own inverter, as Run does.
+func (s *stubModbus) confirm(c *Coordinator) {
+	s.connected.Store(true)
+	c.confirmed.Store(true)
+	c.answering.Store(true)
+}
+
+// failConnects makes every Connect return err, nil lets them succeed.
+func (s *stubModbus) failConnects(err error) {
+	if err == nil {
+		s.connectErr.Store(nil)
+		return
+	}
+	s.connectErr.Store(&err)
 }
 
 func (s *stubModbus) Connect(context.Context) error {
 	s.connectCalls.Add(1)
-	if s.connectErr != nil {
-		return s.connectErr
+	if err := s.connectErr.Load(); err != nil {
+		return *err
 	}
 	s.connected.Store(true)
 	return nil
@@ -220,8 +236,10 @@ type stubMQTT struct {
 	// publishErr, when non-nil, fails every Publish (models an open
 	// circuit breaker). subscribeFailures / unsubscribeFailures count
 	// down the number of calls that fail before the first success.
-	publishErr          error
-	subscribeFailures   int
+	publishErr        error
+	subscribeFailures int
+	// refuse is a filter whose every subscription fails.
+	refuse              string
 	unsubscribeFailures int
 	// beforePublish, when set, runs before each Publish is recorded —
 	// the hook tests use to inject an event mid-batch. Called without
@@ -266,7 +284,7 @@ func (s *stubMQTT) Subscribe(_ context.Context, filter string, qos mqtt.QoS, h m
 	s.mu.Lock()
 	s.subscribes = append(s.subscribes, filter)
 	s.subscribeQoS = append(s.subscribeQoS, qos)
-	if s.subscribeFailures > 0 {
+	if s.subscribeFailures > 0 || (s.refuse != "" && s.refuse == filter) {
 		s.subscribeFailures--
 		s.mu.Unlock()
 		return mqtt.SubscribeResult{}, errInjected{}
@@ -370,6 +388,12 @@ func (s *stubMQTT) snapshotPublishes() []publishCall {
 	out := make([]publishCall, len(s.publishes))
 	copy(out, s.publishes)
 	return out
+}
+
+// installInboundHandler is what Run does with the inbound side, without the
+// rest of Run.
+func (c *Coordinator) installInboundHandler(ctx context.Context) error {
+	return errors.Join(c.routeCommands(), c.subscribeBirth(ctx), c.subscribeCommands(ctx))
 }
 
 // --- catalog helpers -------------------------------------------------------
@@ -803,89 +827,6 @@ func TestTryInitFromStaticRejectsTopicUnsafeSerial(t *testing.T) {
 	}
 }
 
-// TestHASSBirthTriggersDiscoveryRepublish covers the full loop: HA
-// announces itself ("online" birth), onMessage clears discoverySent, and
-// the discoveryRepublisher goroutine re-runs the whole discovery batch.
-// The republisher ticks every 5s, so this test — like
-// TestModbusWatchdogReconnects — polls for several seconds.
-//
-// It cannot assert a second publish on the wire: publisher.Runtime's
-// dedup gate writes nothing when the document is unchanged, which is
-// exactly the steady-state republish.
-//
-// So the assertion moves one level in, to the thing the wire used to
-// stand in for: the birth must clear discoverySent and the republish pass
-// must set it again. A pass that never ran leaves it false, which is what
-// this catches. That the pass writes nothing when nothing changed is
-// the library's own dedup (publisher.Runtime); that it writes when
-// something DID change is asserted here by mutating one entry's payload.
-func TestHASSBirthTriggersDiscoveryRepublish(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		c, _, mqttStub, _ := buildDeps(t, true)
-		// The config loader maps 0 to the 15s default; skip the birth wait
-		// entirely so the initial discovery burst happens immediately.
-		c.deps.Cfg.HASSBirthGracetime = 0
-
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
-		done := make(chan error, 1)
-		go func() { done <- c.Run(ctx) }()
-
-		countConfigs := func() int {
-			n := 0
-			for _, p := range mqttStub.snapshotPublishes() {
-				if p.retain && startsWith(p.topic, "homeassistant/") && endsWith(p.topic, "/config") {
-					n++
-				}
-			}
-			return n
-		}
-
-		// The initial discovery burst, after the supersede snapshot window;
-		// the republisher starts with it, so its 5 s tick below counts from
-		// here.
-		time.Sleep(testSweepWindow)
-		synctest.Wait()
-		initial := countConfigs()
-		if initial == 0 {
-			t.Fatal("no initial discovery publishes")
-		}
-		if !c.discoverySent.Load() {
-			t.Fatal("the initial batch did not mark discovery as sent")
-		}
-
-		// Home Assistant restarts and publishes its birth message.
-		mqttStub.deliver("homeassistant/status", []byte("online"))
-		synctest.Wait()
-
-		// The birth must invalidate the batch, and the republisher must run
-		// and re-validate it. Sampling the flag rather than the wire is the
-		// whole change: the wire is silent when nothing moved. The
-		// republisher ticks every 5 s: the flag stays cleared a nanosecond
-		// before the tick and is raised again at it.
-		if c.discoverySent.Load() {
-			t.Fatal("the birth message did not clear discoverySent")
-		}
-		time.Sleep(5*time.Second - time.Nanosecond)
-		synctest.Wait()
-		if c.discoverySent.Load() {
-			t.Fatal("discovery was republished before the republisher's tick")
-		}
-		time.Sleep(time.Nanosecond)
-		synctest.Wait()
-		cancel()
-		<-done
-
-		if !c.discoverySent.Load() {
-			t.Fatal("discovery was never republished after the HA birth: discoverySent stayed false")
-		}
-		if got := countConfigs(); got != initial {
-			t.Errorf("the republish wrote %d configs where %d had already been accepted; "+
-				"an unchanged fleet must cost nothing", got-initial, initial)
-		}
-	})
-}
-
 // TestChangedDiscoveryPayloadIsRepublished is the dedup gate's other
 // direction, and the one that would make a wrong gate catastrophic rather
 // than merely wasteful: a config whose payload actually changed must go
@@ -970,7 +911,7 @@ func TestModbusWatchdogReconnects(t *testing.T) {
 func TestRunRetriesInitialModbusConnect(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		c, _, _, modbusStub := buildDeps(t, false)
-		modbusStub.connectErr = errInjected{}
+		modbusStub.failConnects(errInjected{})
 
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -1028,28 +969,23 @@ func TestPublishDiscoveryNotMarkedSentWhenPublishFails(t *testing.T) {
 	}
 }
 
-// TestPublishDiscoveryKeepsBirthArrivingMidPublish covers the lost
-// update between onMessage and publishDiscovery: a Home Assistant birth
-// that lands while we are publishing used to be erased by the final
-// Store(true), so the entities HA asked for were never re-sent.
-func TestPublishDiscoveryKeepsBirthArrivingMidPublish(t *testing.T) {
+// TestPublishDiscoveryKeepsAReconnectArrivingMidPublish: the document went to a
+// connection that is gone, so it is not marked as sent for the new one.
+func TestPublishDiscoveryKeepsAReconnectArrivingMidPublish(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, true)
 	c.deps.Logger = slog.New(slog.DiscardHandler)
 	initDiscovery(t, c)
 
-	var once sync.Once
+	var seen atomic.Bool
 	mqttStub.setBeforePublish(func(string) {
-		once.Do(func() {
-			c.onMessage(&mqtt.Message{
-				Topic:   c.hassStatusTopic,
-				Payload: []byte("online"),
-			})
-		})
+		if seen.CompareAndSwap(false, true) {
+			c.PublishOnline(context.Background())
+		}
 	})
 
 	c.publishDiscovery(context.Background())
 	if c.discoverySent.Load() {
-		t.Fatal("birth seen during publishDiscovery was swallowed; republisher will not run")
+		t.Fatal("the reconnect during publishDiscovery was swallowed; the discovery loop will not run")
 	}
 }
 
@@ -1124,7 +1060,8 @@ func TestEnqueueWriteRepliesToDroppedCaller(t *testing.T) {
 // let a web write and an HA write for the same register reach the
 // inverter in either order.
 func TestWebWriteIsSerialisedThroughTheQueue(t *testing.T) {
-	c, reader, _, _ := buildDeps(t, false)
+	c, reader, _, link := buildDeps(t, false)
+	link.confirm(c)
 	c.deps.Logger = slog.New(slog.DiscardHandler)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -1167,7 +1104,8 @@ func TestWebWriteIsSerialisedThroughTheQueue(t *testing.T) {
 // when no writeWorker is draining the queue (server up before Run, or
 // Run already returned) instead of blocking until the client gives up.
 func TestWebWriteDispatchesInlineWithoutWorker(t *testing.T) {
-	c, reader, _, _ := buildDeps(t, false)
+	c, reader, _, link := buildDeps(t, false)
+	link.confirm(c)
 	if err := c.Write(context.Background(), "mode", "Eco"); err != nil {
 		t.Fatal(err)
 	}
@@ -1192,7 +1130,8 @@ func shortenWriteRetry(t *testing.T) {
 // and the command used to be logged and dropped, leaving HA showing a
 // value the inverter never received.
 func TestWriteRetriesTransientModbusError(t *testing.T) {
-	c, reader, _, _ := buildDeps(t, false)
+	c, reader, _, link := buildDeps(t, false)
+	link.confirm(c)
 	c.deps.Logger = slog.New(slog.DiscardHandler)
 	shortenWriteRetry(t)
 
@@ -1214,7 +1153,8 @@ func TestWriteRetriesTransientModbusError(t *testing.T) {
 // TestWriteDoesNotRetryPermanentRejection keeps the retry from burning
 // queue time on a command the reader has already judged impossible.
 func TestWriteDoesNotRetryPermanentRejection(t *testing.T) {
-	c, reader, _, _ := buildDeps(t, false)
+	c, reader, _, link := buildDeps(t, false)
+	link.confirm(c)
 	c.deps.Logger = slog.New(slog.DiscardHandler)
 	shortenWriteRetry(t)
 
@@ -1232,7 +1172,8 @@ func TestWriteDoesNotRetryPermanentRejection(t *testing.T) {
 // TestWriteGivesUpAfterRetries checks the final failure is surfaced to a
 // synchronous caller rather than swallowed.
 func TestWriteGivesUpAfterRetries(t *testing.T) {
-	c, reader, _, _ := buildDeps(t, false)
+	c, reader, _, link := buildDeps(t, false)
+	link.confirm(c)
 	c.deps.Logger = slog.New(slog.DiscardHandler)
 	shortenWriteRetry(t)
 

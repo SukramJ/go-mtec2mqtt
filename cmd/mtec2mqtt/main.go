@@ -92,7 +92,11 @@ func main() {
 	slog.SetDefault(logger)
 	logger.Info("mtec2mqtt.boot", slog.String("build", version.String()))
 
-	if err := run(*configPath, *registersPath, logger, level, capture); fatalErr(err) {
+	// A SIGTERM cancels, and so does the maintenance `restart` inside run.
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	err := run(ctx, *configPath, *registersPath, logger, level, capture)
+	cancel()
+	if fatalErr(err) {
 		logger.Error("mtec2mqtt.fatal", slog.String("err", err.Error()))
 		os.Exit(1)
 	}
@@ -115,7 +119,10 @@ func fatalErr(err error) bool {
 // config, the broker's TLS, the register catalogue, the broker, the
 // Modbus connect and the STATIC read (the last two the coordinator's),
 // and those the coordinator cuts later. capture nil (tests) keeps none.
-func run(configPath, registersPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
+//
+// The web page comes first and nothing waits for the broker: without it the
+// page shows the inverter and names what is missing.
+func run(ctx context.Context, configPath, registersPath string, logger *slog.Logger, level *slog.LevelVar, capture *diagreport.Capture) (err error) {
 	var cfgRef atomic.Pointer[config.Config]
 	var catalogSize atomic.Int64
 	traffic := &diag.Traffic{}
@@ -216,15 +223,11 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	// coordinator and the Modbus client log under one subject.
 	inverterLog := logger.With(slog.String("subject", diag.Subject))
 
-	// --- ctx wired to SIGINT/SIGTERM so the daemon shuts down on a
-	//     normal stop signal without leaving the inverter holding
-	//     half-open Modbus sockets.
-	//
 	// cancel is also the mqtt-smarthome `maintenance/set/restart` path: the
-	// same graceful shutdown a SIGTERM takes — the coordinator stops, the
-	// deferred PublishOffline writes `connected` 0, the process exits 0 —
-	// and the supervisor starts it again.
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	// same graceful shutdown a SIGTERM takes — the coordinator stops,
+	// PublishOffline writes `connected` 0, the process exits 0 — and the
+	// supervisor starts it again.
+	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	// --- modbus ---
@@ -406,6 +409,7 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 
 	// --- coordinator ---
 	maxPacket, publishSize := packetHooks(mqttClient)
+	brokerUp := make(chan struct{})
 	c := coordinator.New(coordinator.Deps{
 		Cfg:     cfg,
 		Catalog: catalog,
@@ -416,15 +420,17 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 		// subscriptions are startup-path calls with their own
 		// SUBACK-bounded wait and must not be rejected during a
 		// publish-side broker brownout.
-		MQTT:         mqtt.SplitClient(breaker, mqttClient),
-		HASS:         hassDiscovery,
-		Logger:       inverterLog,
-		Store:        store,
-		Virtual:      virtualSwitches,
-		DataDir:      diag.DataDir(os.Getenv),
-		NewHARuntime: newHARuntime,
-		StatePlane:   statePlane,
-		Instance:     instance,
+		MQTT:            mqtt.SplitClient(breaker, mqttClient),
+		HASS:            hassDiscovery,
+		Logger:          inverterLog,
+		Store:           store,
+		Virtual:         virtualSwitches,
+		DataDir:         diag.DataDir(os.Getenv),
+		NewHARuntime:    newHARuntime,
+		StatePlane:      statePlane,
+		Instance:        instance,
+		BrokerUp:        brokerUp,
+		BrokerConnected: mqttClient.IsConnected,
 		// The broker's advertised Maximum Packet Size and the client's own
 		// PUBLISH size, wired together by packetHooks: the device document's
 		// size is checked before the publish rather than by it.
@@ -445,53 +451,70 @@ func run(configPath, registersPath string, logger *slog.Logger, level *slog.Leve
 	mqttLifecycle.OnConnect(func(hookCtx context.Context) {
 		c.PublishOnline(hookCtx)
 	})
-	step = startup.Recorder().Step(diag.StepMQTT)
-	if err := startMQTT(ctx, mqttLifecycle, time.Second, 30*time.Second, logger, startup.Finish); err != nil {
-		step.End(err)
-		return fmt.Errorf("mtec2mqtt: mqtt start: %w", err)
-	}
-	step.End(nil)
-	defer func() {
-		// Graceful disconnect — bounded so a hung broker can't block
-		// shutdown for more than a few seconds. A clean DISCONNECT
-		// suppresses the broker-side will, so leave the retained
-		// availability topic at 0 ourselves first.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer stopCancel()
-		c.PublishOffline(stopCtx)
-		_ = mqttLifecycle.Stop(stopCtx)
-	}()
-
-	// `<name>/maintenance/stats`, retained, until shutdown. A failed
-	// publish (broker away) is retried at the next tick by the library;
-	// ErrStatsOff means maintenance or the interval is off.
-	go func() { _ = instance.RunStats(ctx) }()
-	if heads != nil && instance.Maintenance() {
-		go func() {
-			_ = heads.Run(ctx, func(pctx context.Context, body []byte) error {
-				return instance.PublishMaintenance(pctx, body, "report")
-			})
-		}()
-	}
-
-	if !cfg.WebEnable {
-		return c.Run(ctx)
-	}
-
-	// Run the coordinator and the web server together; either returning
-	// (a fatal coordinator error or a web bind failure) cancels the other
-	// via the shared context.
-	webCfg := webConfig(cfg)
-	webCfg.Logger, webCfg.Reports = logger, reports
-	if reports != nil {
-		webCfg.Onboarding = c.Onboarding()
-	}
-	webSrv := web.New(webCfg, c)
-
 	g, gctx := errgroup.WithContext(ctx)
+	if cfg.WebEnable {
+		webCfg := webConfig(cfg)
+		webCfg.Logger, webCfg.Reports = logger, reports
+		if reports != nil {
+			webCfg.Onboarding = c.Onboarding()
+		}
+		webSrv := web.New(webCfg, c)
+		g.Go(func() error { return webSrv.Run(gctx) })
+	}
+	// The broker's first refusal ends the start report (the retries go on): a
+	// broker that never answers leaves a report that says why.
+	step = startup.Recorder().Step(diag.StepMQTT)
+	g.Go(func() error {
+		err := startMQTT(gctx, mqttLifecycle, time.Second, 30*time.Second, logger, func(err error) {
+			step.End(err)
+			startup.Finish(err)
+		})
+		step.End(err)
+		if err != nil {
+			return fmt.Errorf("mtec2mqtt: mqtt start: %w", err)
+		}
+		close(brokerUp)
+		// `<name>/maintenance/stats`, retained, until shutdown. A failed
+		// publish (broker away) is retried at the next tick by the library;
+		// ErrStatsOff means maintenance or the interval is off.
+		go func() { _ = instance.RunStats(gctx) }()
+		if heads != nil && instance.Maintenance() {
+			go func() {
+				_ = heads.Run(gctx, func(pctx context.Context, body []byte) error {
+					return instance.PublishMaintenance(pctx, body, "report")
+				})
+			}()
+		}
+		return nil
+	})
 	g.Go(func() error { return c.Run(gctx) })
-	g.Go(func() error { return webSrv.Run(gctx) })
-	return g.Wait()
+	err = g.Wait()
+
+	// Bounded, so a hung broker cannot block shutdown. A clean DISCONNECT
+	// suppresses the will, so say 0 ourselves first — past an open breaker,
+	// which would keep back just this message.
+	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer stopCancel()
+	if mqttClient.IsConnected() {
+		breaker.Reset()
+		c.PublishOffline(stopCtx)
+	}
+	_ = mqttLifecycle.Stop(stopCtx)
+	waitFor(stopCtx, deviceReports.Wait)
+	return err
+}
+
+// waitFor waits for wait to return, until ctx ends.
+func waitFor(ctx context.Context, wait func()) {
+	done := make(chan struct{})
+	go func() {
+		wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
 }
 
 // webConfig is the web server's part of the configuration.
@@ -843,11 +866,10 @@ func reportCommand(ctx context.Context, reports *bridgeui.DeviceReports) publish
 	return func(context.Context, publisher.SetValue) { reports.Request(ctx, coordinator.WebDeviceID) }
 }
 
-// openReports opens the diagnostic report store in diag.Dir; a directory
-// that cannot be created is no reason not to run: the reports then stay in
-// memory.
+// openReports opens the diagnostic report store in diag.Dir; with a directory
+// that cannot be used the store keeps the reports in memory and logs it.
 func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.Pointer[config.Config], catalogSize func() int, onReport func(diagreport.Summary)) *diagreport.Store {
-	opts := diagreport.Options{
+	reports, err := diagreport.Open(diagreport.Options{
 		Dir:         diag.Dir(os.Getenv),
 		Bridge:      diag.Bridge(),
 		Capture:     capture,
@@ -857,17 +879,9 @@ func openReports(logger *slog.Logger, capture *diagreport.Capture, cfg *atomic.P
 		Environment: diag.Environment(cfg.Load, catalogSize),
 		OnReport:    onReport,
 		Logger:      logger,
-	}
-	reports, err := diagreport.Open(opts)
-	if err == nil {
-		return reports
-	}
-	logger.Warn("diagreport.open", slog.String("err", err.Error()),
-		slog.String("note", "diagnostic reports are kept in memory only"))
-	opts.Dir = ""
-	reports, err = diagreport.Open(opts)
+	})
 	if err != nil {
-		// Open fails only on its directory; without one it cannot.
+		// Open fails on invalid options only, which are fixed above.
 		panic("diagreport: " + err.Error())
 	}
 	return reports

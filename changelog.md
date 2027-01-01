@@ -1,3 +1,54 @@
+# Unreleased
+
+## Changed
+
+- **The web page starts first**, before the broker and the inverter. Without the
+  broker it shows the inverter's values and says that the broker is missing; the
+  container's health check stays green then. A taken web port no longer ends the
+  bridge: it logs the error and tries again.
+- **`connected` is 2 and `online` is `true` only while the inverter answers.** An
+  open connection counted, so an inverter that hangs looked available.
+- **Another inverter at the same address ends the bridge with an error**, and the
+  next start serves it as its own device. It was published and commanded under
+  the serial number of the old one.
+- **The last charge and discharge limit outlive a restart.** "Charge active" and
+  "Discharge active" went back to `CHARGE_ACTIVE_VALUE` and
+  `DISCHARGE_ACTIVE_VALUE` when the bridge had started while the limit was 0.
+- **A command older than two minutes is dropped**, with a log line and a report.
+  One could be carried out long after an outage. evcc's `normal` is exempt.
+- At a start the retained `evcc` topics are cleared while `EVCC_ENABLE` is off.
+- The installer lays the new version out beside the running one and puts the old
+  one back when the new one does not start. It keeps the newest backup only, and
+  a `registers.yaml` you changed for good, in `/etc/go-mtec2mqtt`.
+- While the inverter or the broker is away the log holds one line for it, not one
+  per try and value.
+- Library updates: go-bridgeui v0.13.0, go-hamqtt v0.47.0,
+  go-mqtt v1.10.1, go-ha-catalog v0.6.3, go-modbus v0.4.2.
+
+## Fixed
+
+- After a reconnect every value is read at once, and a value from before it is no
+  longer published as new.
+- Home Assistant's birth message sends the discovery document again. It was left
+  out as unchanged, so a document somebody had cleared stayed away.
+- Values are polled and commands taken while the bridge waits for Home Assistant
+  (`HASS_BIRTH_GRACETIME`), and when the broker refuses a subscription.
+- An evcc battery mode that arrives before the inverter was first read is carried
+  out once it was.
+- `connected` 0 is sent at a stop also right after a fault of the broker.
+- A diagnostic report in work when the bridge stops is kept.
+- **The add-on waits for Home Assistant's MQTT service** when `mqtt_server` is
+  empty and the service is not there yet, as after a power cut. It used to go on
+  with `core-mosquitto` and no login until somebody restarted it.
+
+## Documentation
+
+- The Docker command restarts the container after a power cut
+  (`--restart unless-stopped`) and keeps its data in a volume. With the one
+  before, `--rm`, the container was gone after a crash or the MQTT restart
+  command. **Create your container anew if you used it.** The image now has a
+  `/data` the bridge may write to, so a new volume works there.
+
 # Version 4.8.0 (2026-12-30)
 
 ## Changed

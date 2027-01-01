@@ -70,6 +70,7 @@ func statusVals(t *testing.T, stub *stubMQTT, topic string) []any {
 func TestConnectedFollowsTheInverter(t *testing.T) {
 	c, _, stub, mb := buildDeps(t, false)
 	c.topicBase.Store(topicParts{root: "MTEC", serial: testSerial})
+	mb.confirm(c)
 	ctx := t.Context()
 
 	for _, up := range []bool{true, true, false, false, true} {
@@ -99,6 +100,8 @@ func TestReconnectAnnouncesTheCurrentLevelOnce(t *testing.T) {
 		want string
 	}{{true, "2"}, {false, "1"}} {
 		c, _, stub, mb := buildDeps(t, false)
+		c.topicBase.Store(topicParts{root: "MTEC", serial: testSerial})
+		mb.confirm(c)
 		mb.connected.Store(tc.up)
 		c.updateUpstream(t.Context())
 		clearPublishes(stub)

@@ -38,7 +38,11 @@ func newVirtualCoord(t *testing.T) (*Coordinator, *stubReader) {
 		Now:     func() time.Time { return time.Unix(0, 0) },
 	}
 	wirePlanes(t, &deps, stub)
-	return New(deps), reader
+	link := &stubModbus{}
+	deps.Modbus = link
+	c := New(deps)
+	link.confirm(c)
+	return c, reader
 }
 
 // "On" writes at most what the catalogue allows: a refused write would leave

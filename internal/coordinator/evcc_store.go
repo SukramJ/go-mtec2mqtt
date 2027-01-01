@@ -101,29 +101,11 @@ func loadEVCCRecord(path, serial string) (rec evccRecord, ok bool, err error) {
 	return rec, true, nil
 }
 
-// saveEVCCRecord replaces the record at path atomically, readable by the
-// bridge's user only, creating the directory when needed.
+// saveEVCCRecord replaces the record at path.
 func saveEVCCRecord(path string, rec *evccRecord) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(rec, "", "  ")
 	if err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".evcc-batterymode-*.tmp") // mode 0600
-	if err != nil {
-		return err
-	}
-	// Nothing is left to remove after the rename.
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.Write(append(b, '\n'))
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if err := errors.Join(err, tmp.Close()); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return replaceFile(path, append(b, '\n'))
 }

@@ -296,7 +296,7 @@ func TestFailedStartReportNamesNoBroker(t *testing.T) {
 		t.Fatal(err)
 	}
 	capture := diagreport.NewCapture(slog.DiscardHandler, diagreport.CaptureOptions{Redactor: diagreport.NewRedactor()})
-	if err := run(file, "", slog.New(capture), &slog.LevelVar{}, capture); err == nil {
+	if err := run(t.Context(), file, "", slog.New(capture), &slog.LevelVar{}, capture); err == nil {
 		t.Fatal("the configuration was accepted")
 	}
 
