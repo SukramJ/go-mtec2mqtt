@@ -264,15 +264,19 @@ func (c *Coordinator) reportCommand(ctx context.Context, req writeReq, err error
 	}
 	st := rec.Step(diag.StepCommand, attrs...)
 	st.End(err)
-	go func() {
+	c.reporting.Go(func() {
 		defer c.diag.commandOpen.Store(false)
-		time.Sleep(commandFollow)
-		if s, ok := c.readback(ctx, req.mqttKey); ok {
-			rec.Section(s)
+		// The bridge that stops keeps the report, without the look back.
+		select {
+		case <-ctx.Done():
+		case <-time.After(commandFollow):
+			if s, ok := c.readback(ctx, req.mqttKey); ok {
+				rec.Section(s)
+			}
 		}
 		c.diag.traffic.AddTo(rec, start.Add(-commandHistory))
 		rec.Finish(err)
-	}()
+	})
 }
 
 // readback reads the command's register once: what the inverter holds

@@ -27,7 +27,8 @@ bridge cannot write; the file below is what brings it back to the user's mode.
 | Operation mode, limits, switches | the inverter | on a command | belongs to the inverter | none | `internal/modbus`, `internal/coordinator/evcc.go` |
 | Diagnostic reports | `diagreports` in the same data directory | when a report is kept | no | `diagreport/v1` | `diag.DataDir` |
 | Register list `registers.yaml` | beside the program, or `--registers` | delivered with each release; a user may change it | yes, from the release | none | `internal/registers`, `script/install.sh` |
-| Last charge and discharge limit, waiting writes | memory | on each poll and command | the limit: from the inverter while it is not 0, else `CHARGE_ACTIVE_VALUE` and `DISCHARGE_ACTIVE_VALUE` | none | `internal/coordinator/virtual.go` |
+| Inverter last served: serial, last charge and discharge limit, former serials whose `online` is still to be cleared | `inverter-<MQTT_TOPIC>.json`, `0600`, in the same data directory | when one of them changes; temporary file, sync, rename, directory sync | the limit: from the inverter while it is not 0, else `CHARGE_ACTIVE_VALUE` and `DISCHARGE_ACTIVE_VALUE` | `version` 1 | `internal/coordinator/inverter_store.go` |
+| Waiting writes | memory, at most two minutes | on a command | by the user | none | `internal/coordinator/coordinator.go` |
 | Discovery document, status items, `connected`, `info`, `maintenance/stats`, `maintenance/report` | broker, retained | on a change and after every connect | yes, from the inverter | `unique_id` `MTEC_<key>`, or `MTEC_<serial>_<key>` with `HASS_UNIQUE_ID_INCLUDE_SERIAL` | `internal/hass`, `PublishOnline` |
 
 ## Supported upgrades
@@ -65,12 +66,12 @@ points, the documentation does not state it yet and this decision counts.
 | Needs | If it is gone at start | If it goes while running | Code |
 | --- | --- | --- | --- |
 | Valid configuration, register list, readable CA file | the process ends with exit 1 | read at start only | `cmd/mtec2mqtt/main.go` |
-| MQTT broker | tried again after 1 s, growing to 30 s, without end; the web page starts after the first connect | go-mqtt reconnects; then `connected`, `info`, all cached status items and the discovery document go out again | `startMQTT`, `PublishOnline` |
-| Inverter | tried again after 1 s, growing to 30 s, then the serial number is read every 10 s until it comes; `connected` is 1 | reconnect every 5 s; `connected` is 1 and `online` false, so the entities are unavailable; an owed `normal` is sent after the reconnect | `retryWithBackoff`, `waitForStatic`, `modbusWatchdog`, `evccLoop` |
+| MQTT broker | tried again after 1 s, growing to 30 s, without end; the web page and the polls run meanwhile, health stays 200 | go-mqtt reconnects; then `connected`, `info`, all cached status items and the discovery document go out again | `startMQTT`, `PublishOnline` |
+| Inverter | tried again after 1 s, growing to 30 s, then the serial number is read every 10 s until it comes; `connected` is 1 | reconnect every 5 s, also when the connection is open and nothing answers; `connected` is 1 and `online` false, so the entities are unavailable; the serial number is checked again before anything is written, and another one ends the process; an owed `normal` is sent after the reconnect | `waitForStatic`, `modbusWatchdog`, `confirmInverter`, `evccLoop` |
 | Home Assistant | after the grace time the bridge goes on | its birth message sends the document again | `internal/coordinator/coordinator.go` |
 | evcc | nothing waits for it | the battery stays held, or goes back after `EVCC_BATTERYMODE_TIMEOUT` (default 0 = off) | `internal/coordinator/evcc.go` |
 | Data directory | the bridge runs; mode and reports stay in memory, with a log line | the write is tried again | `evcc_store.go`, `evccLoop` |
-| Free web port | the web server's error ends the process | does not apply | `internal/web` |
+| Free web port | logged as an error, tried again with a growing pause up to 30 s; the bridge goes on | does not apply | `internal/web` |
 | Supervisor, systemd or Docker | the add-on manifest names no watchdog; systemd: `Restart=always` after 5 s; container: the user's restart policy, health check every 60 s | the same | `addon/config.yaml`, `script/install.sh`, `Dockerfile` |
 
 On a stop the loops end first, then the commands (2 s), the inverter
@@ -86,7 +87,7 @@ start.
 | `normal` fails | tried again until it is carried out, at most a minute apart | `docs/evcc.md` |
 | No data directory | the mode is in memory and ends with a restart; then `unknown`, and the bridge leaves the mode as it is | `docs/evcc.md` |
 | `EVCC_ENABLE` switched off during a hold | the next start returns to normal | `docs/evcc.md` |
-| Installer run again | `config.yaml` is never touched; `/opt/go-mtec2mqtt` is moved to a `.bak` directory | `README.md` |
+| Installer run again | `config.yaml` is never touched; the new version is laid out beside the old one, and the old one comes back when the new one does not start; a changed `registers.yaml` is kept in `/etc/go-mtec2mqtt` | `README.md` |
 | Bridge stops or dies | `connected` becomes 0 | `README.md` |
 | Backup and restore, full disk, time to recover | not stated | |
 
@@ -97,7 +98,8 @@ start.
 | Waiting writes | 32, the oldest goes | `internal/coordinator` |
 | Battery mode files | one per serial number | `evccRecordPath` |
 | Reports | 20 per kind | go-bridgeui |
-| `/opt/go-mtec2mqtt.bak.<time>`, one per installer run | not stated | `script/install.sh` |
+| `/opt/go-mtec2mqtt.bak.<time>` | the newest one | `script/install.sh` |
+| `registers.kept.<time>.yaml` | one per list the user changed | `script/install.sh` |
 | Log | journal, Supervisor or Docker; the bridge writes no log file | |
 
 ## Checks that already run
@@ -113,6 +115,9 @@ a real broker, loads a file an older release wrote, or runs for hours.
 | `test` job: `TestModbusWatchdogReconnects`, `TestRunRetriesInitialModbusConnect` | the inverter is missing at start and while running | an inverter that answers wrongly or with another serial number |
 | `test` job: `TestIdentityGolden`, `TestTopicGolden` | ids and topics against a stored list | what an older release itself published |
 | `test` job: `TestRemovedKeysAreIgnoredAndReported`, `TestLocateFindsTheLegacyAppDir` | removed keys, the old configuration directory | a whole old configuration |
+| `test` job: `internal/coordinator/resilience_test.go` | silent or replaced inverter, commands during and after an outage, switched-off evcc, limits over a restart | a real inverter |
+| `test` job: `cmd/mtec2mqtt/run_test.go` | the whole daemon without a broker, with a taken web port | a broker that comes later |
+| `test` job: `script/installcheck` | an update that runs out of space, does not start or is ended, with stubs for systemd | a real systemd |
 | `test` job: `TestUnitRestartsAfterACleanExit`, `TestUnitHasAPlaceForTheReports` | lines of the unit | a run of the installer or the add-on |
 | `test` job: `TestSecondaryIndexSurvivesCounterOverflow` | the poll order when its counter wraps | other long-run effects |
 | `lint`, `build`, `audit` jobs, weekly `macos` | static checks, known vulnerabilities, licences | behaviour in an outage |
@@ -125,6 +130,12 @@ a real broker, loads a file an older release wrote, or runs for hours.
 | A register taken out of `registers.yaml` leaves its entity | `README.md` |
 | With the timeout at 0 the battery stays held when evcc is gone | `docs/evcc.md` |
 | The restart command is refused in the add-on | `addon/DOCS.md` |
+| The discovery document stays when `HASS_ENABLE` is switched off, and the topics when `MQTT_TOPIC` changes | `README.md` |
+| A stored evcc record is believed: the bridge cannot tell that the user set the same mode while it was stopped | `docs/evcc.md` |
+| Unknown keys in `config.yaml` are ignored without a word | this page |
+| `/api/health` stays 200 while the inverter or the broker is away: a restart would bring neither back | `changelog.md` |
+| A battery mode that cannot be stored is carried out all the same and only logged | `docs/evcc.md` |
+| `online` keeps its last value when the bridge stops; `connected` 0 makes the entities unavailable | this page |
 
 ## Slices
 

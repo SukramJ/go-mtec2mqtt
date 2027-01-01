@@ -67,7 +67,8 @@ and the time of the command in the data directory
 `~/.local/state/mtec2mqtt`). So `normal` finds the way back after a restart
 and after a write whose answer was lost. A `normal` that fails is tried again
 until it is carried out: as soon as the inverter is reachable again, and at
-most a minute apart otherwise, whatever `EVCC_BATTERYMODE_TIMEOUT` says.
+most a minute apart otherwise, whatever `EVCC_BATTERYMODE_TIMEOUT` says. A mode
+that arrives before the inverter was first read waits for it.
 
 **Your own choice stays.** `normal` writes only while the inverter is in an
 operation mode the bridge itself sent. If you choose another one during a hold

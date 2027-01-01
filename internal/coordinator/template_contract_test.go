@@ -344,6 +344,8 @@ LANGUAGE: `+lang+`
 	wirePlanes(t, &deps, stub)
 	c := New(deps)
 	c.topicBase.Store(topicParts{root: cfg.MQTTTopic, serial: goldenSerial})
+	c.confirmed.Store(true)
+	c.answering.Store(true)
 	c.buildBundle()
 	if c.haBundle == nil {
 		t.Fatal("the shipped catalogue does not render a device document")

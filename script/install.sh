@@ -168,6 +168,174 @@ WantedBy=multi-user.target
 EOF
 }
 
+# --- update -----------------------------------------------------------------
+#
+# The new release is laid out completely beside the running one, then put in
+# its place with a rename. Nothing of the running one is touched before that:
+# a full disk or a lost connection ends the run with the old version still
+# installed and running.
+
+BACKUP=""        # where the version before this run is kept, once it is
+SWAPPED=0        # 1 from the first rename until the new version is running
+WAS_ACTIVE=0     # 1 when the service ran before this run
+HAD_UNIT=0       # 1 when a unit was there before this run
+
+# stage_release STAGE lays the release out in ${PREFIX}.new, and the unit
+# beside the one in use.
+stage_release() {
+	local stage="$1" file
+	rm -rf "${PREFIX}.new"
+	install -d -m 0755 -o root -g root "${PREFIX}.new"
+	for file in mtec2mqtt mtec-util; do
+		install -m 0755 -o root -g root "${stage}/${file}" "${PREFIX}.new/${file}"
+	done
+	for file in registers.yaml config-template.yaml README.md LICENSE changelog.md; do
+		install -m 0644 -o root -g root "${stage}/${file}" "${PREFIX}.new/${file}"
+	done
+	# An older VERSION may have an archive with fewer files.
+	for file in LICENSE.registers LICENSE.registers.GPL-3.0 NOTICE.md; do
+		if [ -f "${stage}/${file}" ]; then
+			install -m 0644 -o root -g root "${stage}/${file}" "${PREFIX}.new/${file}"
+		fi
+	done
+	# What keep_list compares with at the next update.
+	install -m 0644 -o root -g root "${stage}/registers.yaml" "${PREFIX}.new/registers.yaml.orig"
+	render_unit > "${SYSTEMD_UNIT}.new"
+	chmod 0644 "${SYSTEMD_UNIT}.new"
+	# On the disk before anything points at it.
+	sync
+}
+
+# keep_list saves a registers.yaml the user changed, for good: the new version
+# uses its own, and the backup it would be in is removed after the next update.
+# An installation from before registers.yaml.orig cannot tell, so a list other than
+# the new one is saved once.
+keep_list() {
+	local used="${PREFIX}/registers.yaml" orig="${PREFIX}/registers.yaml.orig" kept copy
+	[ -f "$used" ] || return 0
+	[ -f "$orig" ] || orig="${PREFIX}.new/registers.yaml"
+	if cmp -s "$used" "$orig"; then
+		return 0
+	fi
+	for copy in "${CONFIG_DIR}"/registers.kept.*.yaml; do
+		if cmp -s "$used" "$copy"; then
+			return 0
+		fi
+	done
+	kept="${CONFIG_DIR}/registers.kept.$(date -u +%Y%m%d%H%M%S).yaml"
+	install -d -m 0755 -o root -g root "$CONFIG_DIR"
+	install -m 0644 -o root -g root "$used" "${kept}.new"
+	mv "${kept}.new" "$kept"
+	warn "your registers.yaml is not the one this version brings; the new one is used now"
+	warn "yours is kept as ${kept}: carry your changes over to ${PREFIX}/registers.yaml"
+}
+
+# swap_release puts what stage_release laid out in place.
+swap_release() {
+	if systemctl is-active --quiet "${SERVICE_NAME}"; then
+		WAS_ACTIVE=1
+	fi
+	if [ -f "$SYSTEMD_UNIT" ]; then
+		cp -p "$SYSTEMD_UNIT" "${SYSTEMD_UNIT}.bak"
+		HAD_UNIT=1
+	fi
+	SWAPPED=1
+	if [ -d "$PREFIX" ]; then
+		local backup
+		backup="${PREFIX}.bak.$(date -u +%Y%m%d%H%M%S)"
+		mv "$PREFIX" "$backup"
+		BACKUP="$backup"
+	fi
+	mv "${PREFIX}.new" "$PREFIX"
+	mv "${SYSTEMD_UNIT}.new" "$SYSTEMD_UNIT"
+}
+
+# start_service starts the installed version and watches it for a few
+# seconds. A daemon that ends is started again by systemd only after
+# RestartSec, so it shows as not active in between.
+start_service() {
+	systemctl daemon-reload
+	systemctl enable "${SERVICE_NAME}" >/dev/null
+	systemctl restart "${SERVICE_NAME}"
+	local i
+	for i in 1 2 3 4; do
+		sleep 1
+		systemctl is-active --quiet "${SERVICE_NAME}" || return 1
+	done
+}
+
+# roll_back puts the version before this run back and starts it again.
+roll_back() {
+	SWAPPED=0
+	if [ -z "$BACKUP" ]; then
+		# The first installation, or nothing was moved yet.
+		return 0
+	fi
+	warn "putting the version before this run back"
+	rm -rf "$PREFIX"
+	mv "$BACKUP" "$PREFIX"
+	if [ "$HAD_UNIT" = 1 ]; then
+		cp -p "${SYSTEMD_UNIT}.bak" "$SYSTEMD_UNIT"
+	fi
+	systemctl daemon-reload || true
+	if [ "$WAS_ACTIVE" = 1 ]; then
+		systemctl restart "${SERVICE_NAME}" || true
+	else
+		systemctl stop "${SERVICE_NAME}" || true
+	fi
+	warn "the previous version is installed again; ${CONFIG_FILE} was not changed"
+}
+
+# prune_backups removes the backups of earlier runs, known by their time
+# stamp, and keeps the one this run made.
+prune_backups() {
+	[ -n "$BACKUP" ] || return 0
+	local dir stamp
+	for dir in "${PREFIX}".bak.*; do
+		stamp="${dir#"${PREFIX}".bak.}"
+		case "$stamp" in
+			*[!0-9]*) continue ;;
+		esac
+		if [ "${#stamp}" -eq 14 ] && [ -d "$dir" ] && [ "$dir" != "$BACKUP" ]; then
+			rm -rf "$dir"
+		fi
+	done
+}
+
+# on_exit runs however the script ends.
+on_exit() {
+	local status=$?
+	trap - EXIT
+	set +e
+	if [ "$status" -ne 0 ] && [ "$SWAPPED" = 1 ]; then
+		roll_back
+	fi
+	rm -rf "${PREFIX}.new" "${SYSTEMD_UNIT}.new" "${WORK:-}"
+	exit "$status"
+}
+
+# install_release STAGE installs the release and starts it, or leaves the
+# version before it in place.
+install_release() {
+	info "installing to ${PREFIX}"
+	stage_release "$1"
+	keep_list
+	swap_release
+	ok "binaries, assets and unit installed"
+	info "starting ${SERVICE_NAME}"
+	if ! start_service; then
+		warn "${SERVICE_NAME} did not stay up — see: journalctl -u ${SERVICE_NAME} -n 50"
+		systemctl status --no-pager "${SERVICE_NAME}" || true
+		exit 1
+	fi
+	SWAPPED=0
+	ok "${SERVICE_NAME} is running"
+	if [ -n "$BACKUP" ]; then
+		prune_backups
+		ok "the version before is kept in ${BACKUP}"
+	fi
+}
+
 # Sourced, as the test does, the file only defines its functions. In
 # "curl … | bash" BASH_SOURCE is empty, and the installation runs.
 if [ "${BASH_SOURCE[0]:-$0}" != "$0" ]; then
@@ -234,7 +402,8 @@ ARCHIVE="go-mtec2mqtt-${VERSION}-linux-${ARCH}.tar.gz"
 # --- download + verify ------------------------------------------------------
 
 WORK="$(mktemp -d -t go-mtec2mqtt-install.XXXXXX)"
-trap 'rm -rf "$WORK"' EXIT
+trap on_exit EXIT
+trap 'exit 1' INT TERM HUP
 
 fetch_release_assets() {
 	# Download both the archive and the checksum file from the release
@@ -282,36 +451,6 @@ else
 	ok "user '${SERVICE_USER}' created"
 fi
 
-# --- install binaries + assets ---------------------------------------------
-
-if [ -d "$PREFIX" ]; then
-	BACKUP="${PREFIX}.bak.$(date -u +%Y%m%d%H%M%S)"
-	warn "${PREFIX} exists — moving to ${BACKUP}"
-	mv "$PREFIX" "$BACKUP"
-fi
-info "installing to ${PREFIX}"
-install -d -m 0755 -o root -g root "$PREFIX"
-install -m 0755 -o root -g root "${STAGE}/mtec2mqtt"        "${PREFIX}/mtec2mqtt"
-install -m 0755 -o root -g root "${STAGE}/mtec-util"        "${PREFIX}/mtec-util"
-install -m 0644 -o root -g root "${STAGE}/registers.yaml"   "${PREFIX}/registers.yaml"
-install -m 0644 -o root -g root "${STAGE}/config-template.yaml" "${PREFIX}/config-template.yaml"
-install -m 0644 -o root -g root "${STAGE}/README.md"        "${PREFIX}/README.md"
-install -m 0644 -o root -g root "${STAGE}/LICENSE"          "${PREFIX}/LICENSE"
-install -m 0644 -o root -g root "${STAGE}/changelog.md"     "${PREFIX}/changelog.md"
-# What goes with the register list, where the archive has it.
-for f in LICENSE.registers LICENSE.registers.GPL-3.0 NOTICE.md; do
-	if [ -f "${STAGE}/${f}" ]; then
-		install -m 0644 -o root -g root "${STAGE}/${f}" "${PREFIX}/${f}"
-	fi
-done
-ok "binaries + assets installed"
-
-# Symlinks for PATH convenience — mtec-util in particular is more
-# useful when it's just a `mtec-util` away.
-ln -sf "${PREFIX}/mtec2mqtt" "${BIN_LINK_DIR}/mtec2mqtt"
-ln -sf "${PREFIX}/mtec-util" "${BIN_LINK_DIR}/mtec-util"
-ok "symlinks in ${BIN_LINK_DIR}"
-
 # --- config wizard ----------------------------------------------------------
 
 install -d -m 0755 -o root -g root "$CONFIG_DIR"
@@ -333,51 +472,23 @@ else
 		HASS_ENABLE=false
 	fi
 
-	tmp_cfg="$(mktemp)"
-	render_config "${STAGE}/config-template.yaml" > "$tmp_cfg"
-
-	install -m 0640 -o root -g "$SERVICE_GROUP" "$tmp_cfg" "$CONFIG_FILE"
-	rm -f "$tmp_cfg"
+	# Under its name only once it is complete: the next run takes whatever
+	# is there as the user's own file.
+	render_config "${STAGE}/config-template.yaml" > "${WORK}/config.yaml"
+	install -m 0640 -o root -g "$SERVICE_GROUP" "${WORK}/config.yaml" "${CONFIG_FILE}.new"
+	mv "${CONFIG_FILE}.new" "$CONFIG_FILE"
 	ok "wrote ${CONFIG_FILE} (mode 0640, group ${SERVICE_GROUP})"
 fi
 
-# --- systemd unit -----------------------------------------------------------
+# --- install + start --------------------------------------------------------
 
-if [ -f "$SYSTEMD_UNIT" ]; then
-	SYSTEMD_UNIT_BACKUP="${SYSTEMD_UNIT}.bak"
-	warn "${SYSTEMD_UNIT} exists — backing up to ${SYSTEMD_UNIT_BACKUP} before it is overwritten"
-	cp -p "$SYSTEMD_UNIT" "$SYSTEMD_UNIT_BACKUP"
-fi
+install_release "$STAGE"
 
-info "writing systemd unit ${SYSTEMD_UNIT}"
-render_unit > "$SYSTEMD_UNIT"
-chmod 0644 "$SYSTEMD_UNIT"
-ok "unit installed"
-
-systemctl daemon-reload
-systemctl enable "${SERVICE_NAME}" >/dev/null
-ok "service enabled"
-
-# If a previous version was running, restart to pick up the new
-# binary. On a fresh install, just start.
-if systemctl is-active --quiet "${SERVICE_NAME}"; then
-	info "restarting ${SERVICE_NAME}"
-	systemctl restart "${SERVICE_NAME}"
-else
-	info "starting ${SERVICE_NAME}"
-	systemctl start "${SERVICE_NAME}"
-fi
-
-# Give the daemon a moment to either come up or die loudly.
-sleep 2
-
-if systemctl is-active --quiet "${SERVICE_NAME}"; then
-	ok "${SERVICE_NAME} is running"
-else
-	warn "${SERVICE_NAME} did not stay up — see: journalctl -u ${SERVICE_NAME} -n 50"
-	systemctl status --no-pager "${SERVICE_NAME}" || true
-	exit 1
-fi
+# Symlinks for PATH convenience — mtec-util in particular is more
+# useful when it's just a `mtec-util` away.
+ln -sf "${PREFIX}/mtec2mqtt" "${BIN_LINK_DIR}/mtec2mqtt"
+ln -sf "${PREFIX}/mtec-util" "${BIN_LINK_DIR}/mtec-util"
+ok "symlinks in ${BIN_LINK_DIR}"
 
 # --- done -------------------------------------------------------------------
 

@@ -63,6 +63,10 @@ type evccState struct {
 	unsaved bool
 	// savedCommand is the LastCommand in the file.
 	savedCommand time.Time
+	// shown is the mode the web UI has.
+	shown string
+	// early is the last command that came before the serial was known.
+	early *earlyEVCC
 	// retryAt and backoff space the attempts of [Coordinator.evccLoop].
 	retryAt time.Time
 	backoff time.Duration
@@ -132,7 +136,9 @@ func (c *Coordinator) loadEVCC(serial string) {
 	rec, ok, err := loadEVCCRecord(path, serial)
 	if err != nil {
 		c.deps.Logger.Warn("coordinator.evcc_state_ignored", slog.String("err", err.Error()))
+		c.setAside(path, err)
 	}
+	removeLeftovers(c.deps.DataDir)
 	if !ok {
 		rec = evccRecord{Version: evccRecordVersion, Serial: serial, OriginUnknown: true}
 	}
@@ -211,7 +217,7 @@ func (c *Coordinator) publishEVCC(ctx context.Context, log *slog.Logger, tp topi
 func (c *Coordinator) publishEVCCValue(ctx context.Context, log *slog.Logger, tp topicParts, item evcc.Item, v any, now time.Time) {
 	topic := hass.EVCCStateTopic(tp.root, tp.serial, item.Role, item.Key)
 	if _, err := c.deps.StatePlane.PublishStatus(ctx, topic, publisher.Observation{Value: v, At: now}); err != nil {
-		log.Warn("coordinator.publish_failed", slog.String("topic", topic), slog.String("err", err.Error()))
+		log.Log(ctx, c.publishLevel(), "coordinator.publish_failed", slog.String("topic", topic), slog.String("err", err.Error()))
 	}
 }
 
@@ -231,17 +237,20 @@ func (c *Coordinator) publishBatteryMode(ctx context.Context) {
 	}
 	mode, now := string(c.evcc.current()), c.deps.Now()
 	c.publishEVCCValue(ctx, c.deps.Logger, tp, evcc.BatteryMode, mode, now)
-	c.storeEVCC(map[string]any{evcc.BatteryMode.String(): mode}, now)
+	c.evcc.mu.Lock()
+	shown := c.evcc.shown == mode
+	c.evcc.shown = mode
+	c.evcc.mu.Unlock()
+	if !shown {
+		c.storeEVCC(map[string]any{evcc.BatteryMode.String(): mode}, now)
+	}
 }
 
-// evccStatusTopics lists every topic the profile publishes, for the
-// self-echo guard.
-func (c *Coordinator) evccStatusTopics(tp topicParts) []string {
-	if !c.deps.Cfg.EVCCEnable {
-		return nil
-	}
-	var out []string
-	for _, it := range evcc.StatusItems() {
+// evccTopics lists every topic the profile publishes.
+func evccTopics(tp topicParts) []string {
+	items := evcc.StatusItems()
+	out := make([]string, 0, len(items))
+	for _, it := range items {
 		out = append(out, hass.EVCCStateTopic(tp.root, tp.serial, it.Role, it.Key))
 	}
 	return out
@@ -251,7 +260,10 @@ func (c *Coordinator) evccStatusTopics(tp topicParts) []string {
 //
 // evcc re-sends the battery mode (through its watchdog plugin), so a mode
 // already in force only refreshes the timeout and goes no further.
-func (c *Coordinator) onEVCCSet(_ context.Context, cmd publisher.Command, v publisher.SetValue) {
+func (c *Coordinator) onEVCCSet(ctx context.Context, cmd publisher.Command, v publisher.SetValue) {
+	if c.holdEarlyEVCC(ctx, cmd, v) {
+		return
+	}
 	tp, ok := c.loadTopicParts()
 	if !ok || len(cmd.Wildcards) != 3 || cmd.Wildcards[0] != tp.serial {
 		return
@@ -284,6 +296,50 @@ func (c *Coordinator) onEVCCSet(_ context.Context, cmd publisher.Command, v publ
 		topic:   cmd.Topic,
 		payload: string(cmd.Payload),
 	})
+}
+
+// earlyEVCC is a command of the profile that arrived before the inverter had
+// named its serial number. evcc sends a normal only once without its watchdog
+// plugin, and the battery would stay held.
+type earlyEVCC struct {
+	cmd publisher.Command
+	v   publisher.SetValue
+	at  time.Time
+}
+
+// holdEarlyEVCC keeps a command for replayEarlyEVCC and reports whether it was
+// too early.
+func (c *Coordinator) holdEarlyEVCC(_ context.Context, cmd publisher.Command, v publisher.SetValue) bool {
+	s := &c.evcc
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Asked under mu: replayEarlyEVCC runs after the serial is set, so either it
+	// sees the command or the command sees the serial.
+	if _, ok := c.loadTopicParts(); ok {
+		return false
+	}
+	s.early = &earlyEVCC{cmd: cmd, v: v, at: c.deps.Now()}
+	c.deps.Logger.Info("coordinator.evcc_command_held", slog.String("topic", cmd.Topic),
+		slog.String("payload", string(cmd.Payload)))
+	return true
+}
+
+// replayEarlyEVCC carries out the command that came too early. A hold or charge
+// that waited longer than commandMaxAge is dropped, a normal never.
+func (c *Coordinator) replayEarlyEVCC(ctx context.Context) {
+	s := &c.evcc
+	s.mu.Lock()
+	e := s.early
+	s.early = nil
+	s.mu.Unlock()
+	if e == nil {
+		return
+	}
+	if mode, err := evcc.ParseMode(e.v.Text); (err != nil || mode != evcc.ModeNormal) && c.deps.Now().Sub(e.at) > commandMaxAge {
+		c.refuseSet(e.cmd, ErrWriteTooOld)
+		return
+	}
+	c.onEVCCSet(ctx, e.cmd, e.v)
 }
 
 // acceptBatteryMode makes mode the wanted one and reports whether there is
@@ -444,7 +500,6 @@ func (c *Coordinator) evccLoop(ctx context.Context) error {
 	}
 	ticker := time.NewTicker(tick)
 	defer ticker.Stop()
-	wasUp := true
 	for {
 		select {
 		case <-ctx.Done():
@@ -454,11 +509,9 @@ func (c *Coordinator) evccLoop(ctx context.Context) error {
 		if timeout > 0 {
 			c.expireBatteryMode(timeout)
 		}
-		up := c.deps.Modbus.IsConnected()
-		if up && !wasUp {
-			c.evccReconnected()
-		}
-		wasUp = up
+		// Free while the broker has it; makes up a publish that failed.
+		c.publishBatteryMode(ctx)
+		up := c.linkReady()
 		owed, unknown := c.evccDue(up)
 		switch {
 		case owed:

@@ -34,6 +34,15 @@ func fastEVCC(t *testing.T) {
 	t.Cleanup(func() { evccWatchdogMinTick, evccWatchdogMaxTick = oldMin, oldMax })
 }
 
+// shortenLinkWait shortens the watchdog's period and the wait of a write for
+// the connection.
+func shortenLinkWait(t *testing.T) {
+	t.Helper()
+	oldTick, oldWait := watchdogTick, writeLinkWait
+	watchdogTick, writeLinkWait = 10*time.Millisecond, 20*time.Millisecond
+	t.Cleanup(func() { watchdogTick, writeLinkWait = oldTick, oldWait })
+}
+
 func (s *stubReader) loseAnswers(n int) {
 	s.mu.Lock()
 	s.lostAnswers, s.lostErr = n, errLostAnswer
@@ -185,21 +194,22 @@ func TestEVCCFailedNormalIsRetriedAfterReconnect(t *testing.T) {
 	c, reader, stub, _ := buildEVCC(t, 257)
 	link := c.deps.Modbus.(*stubModbus)
 	fastEVCC(t)
+	shortenLinkWait(t)
 	stop := startRun(t, c, stub)
 	defer stop()
 	stub.deliver(evccModeTopic, []byte("charge"))
 	waitMode(t, reader, stub, 259, "charge")
 
+	link.failConnects(errInjected{})
 	link.connected.Store(false)
-	before := reader.attempts()
-	reader.failWrites(writeRetries, modbus.ErrNotConnected)
+	before, connects := reader.attempts(), link.connectCalls.Load()
 	stub.deliver(evccModeTopic, []byte("normal"))
-	waitFor(t, "the failed attempts", func() bool { return reader.attempts() == before+writeRetries })
+	waitFor(t, "the given up command", func() bool { return link.connectCalls.Load() > connects+1 })
 	time.Sleep(50 * time.Millisecond)
-	if n := reader.attempts(); n != before+writeRetries {
-		t.Fatalf("%d attempts while the link is down, want %d", n-before, writeRetries)
+	if n := reader.attempts(); n != before {
+		t.Fatalf("%d writes while the link is down, want none", n-before)
 	}
-	link.connected.Store(true) // the clock stands still: only the reconnect counts
+	link.failConnects(nil) // the clock stands still: only the reconnect counts
 	waitMode(t, reader, stub, 257, "normal")
 }
 
@@ -304,8 +314,8 @@ func TestEVCCStoresBeforeWriting(t *testing.T) {
 		t.Fatalf("on disk at the write: %q, want the mode to restore and the wanted mode", atWrite)
 	}
 	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 1 {
-		t.Fatalf("data directory holds %v (%v), want one file", entries, err)
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("data directory holds %v (%v), want this file and the inverter's", entries, err)
 	}
 	info, err := entries[0].Info()
 	if err != nil {

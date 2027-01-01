@@ -40,6 +40,7 @@ type Health struct {
 	Version         string                 `json:"version"`
 	ModbusConnected bool                   `json:"modbus_connected"`
 	ModbusAddr      string                 `json:"modbus_addr"`
+	MQTTConnected   bool                   `json:"mqtt_connected"`
 	MQTTServer      string                 `json:"mqtt_server"`
 	MQTTTopic       string                 `json:"mqtt_topic"`
 	HASSEnabled     bool                   `json:"hass_enabled"`

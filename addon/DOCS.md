@@ -12,6 +12,9 @@ option is required:
    default, so entities appear automatically via MQTT discovery.
 3. **Start** the add-on and open its **Web UI** to watch live register values.
 
+Switch on **Watchdog** on the add-on's page, so that Home Assistant starts the
+add-on again after a crash.
+
 Everything else has sensible defaults; use the reference below to fine-tune.
 
 ## Options reference

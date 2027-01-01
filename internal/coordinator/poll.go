@@ -55,24 +55,38 @@ func (c *Coordinator) pollLoop(ctx context.Context, name string, group registers
 	log := c.deps.Logger.With(slog.String("group", name))
 	log.Info("coordinator.poll_start", slog.Duration("every", every))
 
-	// One immediate cycle on startup, so HA has values to show within
-	// seconds of boot.
-	c.publishGroupOnce(ctx, log, group)
+	c.pollEvery(ctx, every, func(bool) { c.publishGroupOnce(ctx, log, group) })
+	return nil
+}
 
+// pollEvery runs step at once, so Home Assistant has values to show within
+// seconds of boot, then every interval, and at once again when the inverter is
+// back (all true). While the inverter is not confirmed nothing is read: the
+// watchdog is at it, and it may be another one.
+func (c *Coordinator) pollEvery(ctx context.Context, every time.Duration, step func(all bool)) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
-	for {
+	for all := true; ; {
+		// Taken before the read, so that a reconnect during it is not missed.
+		relinked := *c.relinked.Load()
+		if c.linkReady() {
+			step(all)
+		}
 		select {
 		case <-ctx.Done():
-			return nil
+			return
+		case <-relinked:
+			all = true
+			ticker.Reset(every)
 		case <-ticker.C:
-			c.publishGroupOnce(ctx, log, group)
+			all = false
 		}
 	}
 }
 
 // pollSecondary cycles GRID → INVERTER → BACKUP → BATTERY → PV on every tick,
-// one group per cycle, so the read load is spread over the ticks.
+// one group per cycle, so the read load is spread over the ticks. When the
+// inverter is back it reads them all.
 func (c *Coordinator) pollSecondary(ctx context.Context, every time.Duration) error {
 	log := c.deps.Logger.With(slog.String("group", "secondary"))
 	log.Info("coordinator.poll_start",
@@ -85,18 +99,18 @@ func (c *Coordinator) pollSecondary(ctx context.Context, every time.Duration) er
 		c.secondaryIdx.Add(1)
 		c.publishGroupOnce(ctx, log.With(slog.String("subgroup", string(group))), group)
 	}
-	step()
-
-	ticker := time.NewTicker(every)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return nil
-		case <-ticker.C:
+	first := true
+	c.pollEvery(ctx, every, func(all bool) {
+		n := 1
+		if all && !first {
+			n = len(secondaryGroups)
+		}
+		first = false
+		for range n {
 			step()
 		}
-	}
+	})
+	return nil
 }
 
 // secondaryIndex maps the round-robin tick counter to a group index.
@@ -117,6 +131,7 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 		// Initialisation hasn't completed yet — nothing to publish under.
 		return
 	}
+	gen := c.linkGen.Load()
 	raw, readErr := c.deps.Reader.ReadGroup(ctx, group)
 	if readErr != nil {
 		if endedByCaller(ctx, readErr) {
@@ -128,6 +143,10 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 		log.Warn("coordinator.read_failed", slog.String("err", readErr.Error()))
 	}
 	c.pollStep(group, c.groupInterval(group), readErr)
+	if c.linkGen.Load() != gen {
+		return // read on a connection that is gone
+	}
+	c.noteAnswer(group, len(raw) > 0, readErr)
 	// A read is the one place the inverter's reachability is observed, so
 	// `<name>/connected` and the device's `online` item follow it here.
 	c.updateUpstream(ctx)
@@ -136,6 +155,9 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 	}
 	now := c.deps.Now()
 	processed := processValues(c.deps.Catalog, raw, c.deps.Cfg.Language)
+	if group == registers.GroupStatic && !c.followIdentity(processed) {
+		return
+	}
 	pseudo, skipped := PseudoRegisters(string(group), processed, now)
 	maps.Copy(processed, pseudo)
 	c.noteValues(raw, processed)
@@ -183,7 +205,7 @@ func (c *Coordinator) publishGroupOnce(ctx context.Context, log *slog.Logger, gr
 		// this read, `lc` the read that last changed the value.
 		ok, err := c.deps.StatePlane.PublishStatus(ctx, topic, publisher.Observation{Value: wire, At: now})
 		if err != nil {
-			log.Warn("coordinator.publish_failed",
+			log.Log(ctx, c.publishLevel(), "coordinator.publish_failed",
 				slog.String("topic", topic),
 				slog.String("err", err.Error()))
 		}

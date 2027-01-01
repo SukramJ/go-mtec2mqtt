@@ -54,8 +54,7 @@ curl -sSfL https://raw.githubusercontent.com/SukramJ/go-mtec2mqtt/main/script/in
 
 The wizard prompts read from `/dev/tty` so they work fine over the
 `curl | bash` pipe. Existing `/etc/go-mtec2mqtt/config.yaml` is never
-touched; existing `/opt/go-mtec2mqtt` is moved aside to
-`/opt/go-mtec2mqtt.bak.<timestamp>` before the upgrade. Supports
+touched. Supports
 `linux/amd64` and `linux/arm64` (Raspberry Pi).
 
 After install:
@@ -71,14 +70,32 @@ The unit starts the daemon again after every exit (`Restart=always`) and says
 so with `MTEC_SUPERVISED=1`, so that the MQTT restart command works; for a unit
 of your own see [Maintenance topics](#maintenance-topics).
 
+To update, run the same command again. The new version is laid out beside the
+running one and put in place at the end; when it does not start, the installer
+puts the version before it back. That version stays in
+`/opt/go-mtec2mqtt.bak.<time>`; older ones are removed.
+
+The new version uses its own `registers.yaml`. If you changed yours in
+`/opt/go-mtec2mqtt`, the installer keeps it for good as
+`/etc/go-mtec2mqtt/registers.kept.<time>.yaml` and says so: carry your changes
+over to the new file.
+
+To go back to an older release, name it: `… | sudo bash -s -- 4.8.0`. Keep a
+copy of `config.yaml` from before the update for that: an older release refuses
+or ignores options it does not know.
+
 ### Docker
 
 ```bash
-docker run --rm -d \
+docker run -d --restart unless-stopped \
   --name mtec2mqtt \
   -v /path/to/your/config:/config:ro \
+  -v mtec2mqtt-data:/data -e MTEC_DATA_DIR=/data \
   ghcr.io/sukramj/go-mtec2mqtt:latest
 ```
+
+The volume keeps the way back from an evcc battery mode, the last charge and
+discharge limits and the diagnostic reports when the container is made anew.
 
 The container expects a `config.yaml` at `/config/mtec2mqtt/config.yaml`
 (the XDG path the daemon walks; `/config/aiomtec2mqtt/config.yaml`, the
@@ -290,8 +307,8 @@ Home Assistant add-on sets `MTEC_SUPERVISED=0`.
 
 > **Security:** anyone who may publish on the broker can restart the
 > daemon or raise its log level. Use broker authentication and per-client
-> ACLs (the daemon needs `<name>/#` and the discovery prefix, nothing
-> else); on a broker that cannot be secured, set `MQTT_MAINTENANCE: false`.
+> ACLs (the daemon needs `<name>/#`, the discovery prefix and, to read,
+> Home Assistant's birth topic `homeassistant/status`, nothing else); on a broker that cannot be secured, set `MQTT_MAINTENANCE: false`.
 
 Every config key can be overridden at runtime via an `MTEC_<KEY>` env
 var — useful in Docker / systemd setups:
@@ -400,16 +417,37 @@ write the inverter rejects, is logged at `warn` with its topic and
 payload. Nothing echoes the request: the new value appears on the status
 topic with the next poll.
 
+While the inverter is away a request waits for the connection for a few
+seconds and is then dropped with a log line. One that has waited for more than
+two minutes is not carried out any more. evcc's `normal` is the exception: it
+is made up for ([`docs/evcc.md`](./docs/evcc.md)).
+
+*Charge active* and *Discharge active* switch the limit between 0 and the last
+one above 0. That one is kept in the data directory per serial number, so it
+outlives a restart; `CHARGE_ACTIVE_VALUE` and `DISCHARGE_ACTIVE_VALUE` count
+only until the daemon has seen one.
+
 ### Availability
 
 `<name>/connected` is `0` while the daemon is not running (broker-side
 last will, and on a clean shutdown), `1` while it is connected to the
-broker but the inverter is not reachable over Modbus, and `2` while both
-are. The inverter's own reachability is also the status item
+broker but the inverter does not answer over Modbus, and `2` while it does.
+An open connection alone does not count: the inverter's gateway can accept one
+while the inverter behind it is silent. The inverter's own reachability is also the status item
 `<name>/status/<serial>/online`. Every Home Assistant entity requires both
 — `connected` ≥ 2 **and** `online` true (`availability_mode: all`) — so
 the entities grey out when the daemon goes away *or* the inverter stops
 answering, instead of showing stale readings.
+
+Topics and the Home Assistant device are keyed on the serial number. When
+another inverter answers at `MODBUS_IP`, the daemon ends with an error and, once
+started again, serves it as a device of its own. The one before gets `online`
+false; its entities and their history stay until you delete the device.
+
+At a start the daemon clears the `evcc` topics while `EVCC_ENABLE` is off. Two
+things it leaves, for you to clear on the broker (an empty retained message):
+the topics under a former `MQTT_TOPIC`, and the discovery document
+`<hass_base>/device/<node-id>/config` after `HASS_ENABLE` was switched off.
 
 `<name>/info` is published on every broker connect: `name`
 (`go-mtec2mqtt`), `version`, `spec` (`2.0`), `go`, `host`, `pid`,
@@ -500,7 +538,9 @@ The newest 20 reports per kind are kept in `$MTEC_DATA_DIR/diagreports`
 `~/.local/state/mtec2mqtt/diagreports`; without a writable directory
 they stay in memory. In a container, mount a volume and set
 `MTEC_DATA_DIR`. The data directory also keeps the evcc battery mode across a
-restart ([`docs/evcc.md`](./docs/evcc.md)).
+restart ([`docs/evcc.md`](./docs/evcc.md)), and the inverter's serial number with
+its last charge and discharge limit (`inverter-<name>.json`). A file that cannot
+be read is set aside as `.unreadable` and named in the log.
 
 | Code | Who acts | Meaning |
 | --- | --- | --- |

@@ -39,7 +39,8 @@ RUN go build -trimpath \
         -X github.com/SukramJ/go-mtec2mqtt/internal/version.Version=${VERSION} \
         -X github.com/SukramJ/go-mtec2mqtt/internal/version.Commit=${COMMIT} \
         -X github.com/SukramJ/go-mtec2mqtt/internal/version.BuildDate=${BUILD_DATE}" \
-      -o /out/mtec-util ./cmd/mtec-util
+      -o /out/mtec-util ./cmd/mtec-util && \
+    mkdir /out/data
 
 # ---------- Stage 2: runtime ----------
 FROM gcr.io/distroless/static-debian12:nonroot
@@ -54,6 +55,9 @@ COPY --from=builder /src/LICENSE /src/LICENSE.registers /src/LICENSE.registers.G
 # /config is the canonical mount point for the operator's config.yaml.
 # XDG_CONFIG_HOME steers config.Locate at the mount so a `docker run -v
 # ./my-config:/config:ro` Just Works.
+# /data is there for a volume: a new one takes over the directory's owner, so
+# the daemon can write to it. MTEC_DATA_DIR=/data makes the daemon use it.
+COPY --from=builder --chown=nonroot:nonroot /out/data /data
 VOLUME ["/config"]
 ENV XDG_CONFIG_HOME=/config
 

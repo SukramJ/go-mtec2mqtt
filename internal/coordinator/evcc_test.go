@@ -152,7 +152,7 @@ func TestEVCCOffPublishesNothing(t *testing.T) {
 	c, _, mqttStub, _ := buildDeps(t, false)
 	runFor(t, c, 200*time.Millisecond)
 	for _, p := range mqttStub.snapshotPublishes() {
-		if startsWith(p.topic, evccBase) {
+		if startsWith(p.topic, evccBase) && len(p.payload) > 0 {
 			t.Fatalf("published %s with EVCC_ENABLE off", p.topic)
 		}
 	}

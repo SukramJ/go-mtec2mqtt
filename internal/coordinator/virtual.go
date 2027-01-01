@@ -18,8 +18,9 @@ import (
 // a target register (charge_limit / discharge_limit) on every config
 // poll, and toggling one writes that register between a remembered value
 // and 0. The last non-zero value seen on the target is remembered so the
-// switch restores it on the next "on"; the configured value is the
-// fallback when nothing has been seen yet.
+// switch restores it on the next "on", also after a restart when there is a
+// data directory (inverter_store.go); the configured value is the fallback
+// when nothing has been seen yet.
 
 // dispatchWrite routes a write either to the synthetic-switch handler or
 // to the normal Modbus register write. Used by both the HA command queue
@@ -88,9 +89,7 @@ func (c *Coordinator) applyVirtualSwitches(group string, processed map[string]an
 			continue
 		}
 		if val > 0 {
-			c.lastActiveMu.Lock()
-			c.lastActive[v.TargetMQTT] = val
-			c.lastActiveMu.Unlock()
+			c.rememberActive(v.TargetMQTT, val)
 		}
 		processed[v.Key] = val > 0
 	}

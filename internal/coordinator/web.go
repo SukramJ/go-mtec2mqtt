@@ -43,7 +43,7 @@ func (c *Coordinator) Health() state.Health {
 		groups = c.deps.Store.GroupHealth(now)
 	}
 
-	connected := c.deps.Modbus.IsConnected()
+	connected := c.inverterUp()
 	status := "ok"
 	switch {
 	case serial == "":
@@ -57,6 +57,7 @@ func (c *Coordinator) Health() state.Health {
 		Version:         version.Version,
 		ModbusConnected: connected,
 		ModbusAddr:      fmt.Sprintf("%s:%d", cfg.ModbusIP, cfg.ModbusPort),
+		MQTTConnected:   c.deps.BrokerConnected == nil || c.deps.BrokerConnected(),
 		MQTTServer:      fmt.Sprintf("%s:%d", cfg.MQTTServer, cfg.MQTTPort),
 		MQTTTopic:       cfg.MQTTTopic,
 		HASSEnabled:     cfg.HASSEnable,
@@ -193,7 +194,7 @@ func (c *Coordinator) Write(ctx context.Context, mqttKey, value string) error {
 		return c.dispatchWrite(ctx, mqttKey, value)
 	}
 	reply := make(chan error, 1)
-	if err := c.enqueueWrite(writeReq{mqttKey: mqttKey, value: value, reply: reply}); err != nil {
+	if err := c.enqueueWrite(writeReq{mqttKey: mqttKey, value: value, reply: reply, gone: ctx.Done()}); err != nil {
 		return err
 	}
 	select {

@@ -53,6 +53,11 @@ var (
 	// ErrWriteSuperseded means the queued command was dropped to make
 	// room for a newer one — the newer command is the one that runs.
 	ErrWriteSuperseded = errors.New("coordinator: write superseded by a newer command")
+	// ErrWriteTooOld means the command waited longer than commandMaxAge.
+	ErrWriteTooOld = errors.New("coordinator: the command waited too long for the inverter")
+	// errWriteAbandoned ends a command whose caller was already told that it
+	// failed.
+	errWriteAbandoned = errors.New("coordinator: the caller is gone")
 )
 
 // ModbusClient is the subset of [*modbus.Client] the coordinator needs
@@ -113,9 +118,18 @@ type Deps struct {
 	// target register on every poll and their writes toggle that register
 	// between the configured value and 0. Empty disables the feature.
 	Virtual []hass.VirtualSwitch
-	// DataDir is the directory the battery mode of the evcc profile is
-	// kept in across a restart (evcc_store.go). Empty keeps it in memory.
+	// DataDir is the directory the battery mode of the evcc profile
+	// (evcc_store.go) and what is remembered about the inverter
+	// (inverter_store.go) are kept in across a restart. Empty keeps both in
+	// memory.
 	DataDir string
+
+	// BrokerUp is closed once the first connection to the broker stands; the
+	// subscriptions wait for it, nothing else does. nil means it stands.
+	BrokerUp <-chan struct{}
+	// BrokerConnected reports the broker connection for the web UI; nil
+	// shows it as up.
+	BrokerConnected func() bool
 
 	// NewHARuntime builds this daemon's Home Assistant plane: the retained
 	// device document it publishes and the bridge availability marker its
@@ -259,15 +273,40 @@ const DiscoveryQoS = publisher.QoSAtMostOnce
 type Coordinator struct {
 	deps Deps
 
-	// initialised in Run after the first STATIC read succeeds.
-	// serialNo/firmware/equipmentInfo are only accessed on the Run
-	// goroutine; topicBase is additionally read from the MQTT dispatch
-	// goroutine (onMessage) while Run may still be writing it, so it is
-	// stored atomically — use loadTopicParts to read it.
-	serialNo      string
-	firmware      string
-	equipmentInfo string
-	topicBase     atomic.Value // topicParts
+	// ident is what the last STATIC read said about the inverter, nil before
+	// the first one. topicBase is set with the first and keeps its serial:
+	// another one ends Run (ErrInverterReplaced).
+	ident     atomic.Pointer[identity]
+	topicBase atomic.Value // topicParts
+
+	// answering is set while the inverter answers: since a value was read on
+	// this connection, until a whole round of reads brings none. An open
+	// socket alone says little: a gateway accepts connections for an inverter
+	// that hangs or boots.
+	answering atomic.Bool
+	// silent counts the base reads without a value since any group last
+	// brought one; see noteAnswer.
+	silent atomic.Int32
+	// confirmed is set once the inverter on this connection has named the
+	// serial number the topics are keyed on. Nothing is read for publishing
+	// and nothing is written before.
+	confirmed atomic.Bool
+	// linkGen counts the connections, so that what was read on an earlier one
+	// is not taken for the state on this one.
+	linkGen atomic.Uint64
+	// linkWake makes the watchdog look at once.
+	linkWake chan struct{}
+	// relinked holds the channel that is closed when a new connection is
+	// confirmed; every poll loop then reads at once.
+	relinked atomic.Pointer[chan struct{}]
+	// replaced carries ErrInverterReplaced from a poll to the watchdog, which
+	// ends Run with it.
+	replaced chan error
+	// reporting counts the command reports being finished in the background.
+	reporting sync.WaitGroup
+
+	// memory is what is remembered about the inverter across restarts.
+	memory inverterMemory
 
 	// startedAt stamps construction so the web health view can report
 	// uptime. Set from Deps.Now in New.
@@ -294,7 +333,11 @@ type Coordinator struct {
 	// discovery as sent when it is unchanged afterwards, so a birth that
 	// arrives mid-publish is not swallowed by the final Store(true).
 	discoveryGen atomic.Uint64
-	writeQueue   chan writeReq
+	// birthSeen asks the discovery loop to send the document again; discWake
+	// makes it look at once.
+	birthSeen  atomic.Bool
+	discWake   chan struct{}
+	writeQueue chan writeReq
 	// writeWorkerUp reports whether writeWorker is draining the queue.
 	// The synchronous web write path waits for a queued command's reply,
 	// which only ever arrives while the worker runs — before Run (or
@@ -330,11 +373,6 @@ type Coordinator struct {
 	// the QoS — is stated once, in [CommandQoS].
 	commands *publisher.CommandRouter
 
-	// upstreamUp is the inverter's reachability as last observed — the
-	// Modbus link — which `<name>/connected` (2 while true, 1 while false)
-	// and the device's `online` item report. See [Coordinator.updateUpstream].
-	upstreamUp atomic.Bool
-
 	// evcc is the battery mode commanded through the evcc profile.
 	evcc evccState
 
@@ -358,6 +396,10 @@ type writeReq struct {
 	// retry marks the bridge's own repeat of a command that failed before:
 	// a failure is logged, but cuts no further command report.
 	retry bool
+	// at is when the command was accepted; see commandMaxAge.
+	at time.Time
+	// gone is closed when a synchronous caller stops waiting.
+	gone <-chan struct{}
 }
 
 // replyTo delivers a result to a synchronous caller, if there is one.
@@ -403,7 +445,11 @@ func New(d Deps) *Coordinator {
 		hassStatusTopic: runtime.BirthTopic(),
 		virtualByKey:    vbk,
 		lastActive:      make(map[string]float64),
+		linkWake:        make(chan struct{}, 1),
+		replaced:        make(chan error, 1),
+		discWake:        make(chan struct{}, 1),
 	}
+	c.armRelinked()
 	c.haRuntime.Store(runtime)
 	c.initDiag()
 	// The router subscribes and dispatches; it never publishes, so it goes
@@ -426,28 +472,26 @@ func New(d Deps) *Coordinator {
 		// Assistant never publishes commands retained, so dropping them
 		// loses nothing.
 		DeliverRetained: false,
-		Logger:          d.Logger,
+		// The handlers only queue, so there is nothing to wait for long.
+		StopDrain: time.Second,
+		Logger:    d.Logger,
 	})
 	return c
 }
 
-// Run executes the full daemon loop:
+// Run executes the daemon loop until ctx is cancelled:
 //
-//  1. Modbus connect (synchronous, retried with bounded backoff until
-//     it succeeds or ctx is cancelled)
-//  2. Subscribe to the command topics and, with HA discovery enabled,
-//     Home Assistant's birth topic, then wait HASS_BIRTH_GRACETIME
-//  3. Read the STATIC register group to learn the inverter's serial
-//     number, firmware version and equipment code
-//  4. Build and publish the HA discovery document (when enabled)
-//  5. Spawn the per-group polling goroutines plus the write-queue
-//     drainer; block until ctx is cancelled
-//  6. Disconnect cleanly
+//  1. subscribe the command topics and, with HA discovery enabled, Home
+//     Assistant's birth topic, beside everything else, so that neither the
+//     broker nor the inverter waits for the other;
+//  2. connect the inverter, retried with bounded backoff: at boot a wrong IP
+//     and a gateway that is still coming up look identical;
+//  3. read the STATIC register group for the serial number every topic is
+//     keyed on;
+//  4. run the polls, the write worker, the watchdog, the evcc loop and the
+//     discovery loop, which first waits HASS_BIRTH_GRACETIME.
 //
-// The first stage runs serially so nothing polls before the transport
-// is up; an unreachable inverter is retried (and logged) rather than
-// treated as fatal, because at boot a wrong IP and a gateway that is
-// still coming up look identical.
+// It returns [ErrInverterReplaced] when another inverter answers.
 func (c *Coordinator) Run(ctx context.Context) error {
 	log := c.deps.Logger
 
@@ -456,76 +500,33 @@ func (c *Coordinator) Run(ctx context.Context) error {
 		slog.String("mqtt", c.deps.Cfg.MQTTServer),
 		slog.Bool("hass", c.deps.Cfg.HASSEnable))
 
-	if err := c.connectModbus(ctx); err != nil {
+	if err := c.routeCommands(); err != nil {
 		return err
 	}
 	defer func() { _ = c.deps.Modbus.Close() }()
-	c.updateUpstream(ctx)
-
-	// MQTT connect is handled by the lifecycle layer above us — by
-	// the time Run is called the client is already publishable. If a
-	// caller wires us up without that lifecycle (e.g. tests) the
-	// stub publisher noops anyway.
-
-	// Wire the message handler before subscribing so no inbound
-	// publish races past us.
-	if err := c.installInboundHandler(ctx); err != nil {
-		return err
-	}
-
-	// HA birth gracetime: wait HASS_BIRTH_GRACETIME before the first
-	// discovery publish, so HA picks up the entities even if the daemon
-	// starts before HA finishes booting.
-	if c.deps.HASS != nil {
-		c.waitForHASSBirth(ctx)
-	}
-
-	// First STATIC read is mandatory — it provides the serial number
-	// the MQTT topic tree is keyed on. Block (with retries) until we
-	// have one or ctx is cancelled.
-	if err := c.waitForStatic(ctx); err != nil {
-		return err
-	}
-
-	// The self-echo guard, now that every state topic's serial is known.
-	if err := c.checkCommandDisjoint(); err != nil {
-		return err
-	}
-	// The inverter's online item, now that its topic is known.
-	c.updateUpstream(ctx)
-	evccActive := c.startEVCC(ctx)
-
-	if c.deps.HASS != nil {
-		c.deps.HASS.Initialize(c.serialNo, c.firmware, c.equipmentInfo)
-		// A register asking for a platform the builder cannot emit would
-		// otherwise be polled and published with no entity ever appearing
-		// and nothing in the log to say why.
-		for _, note := range c.deps.HASS.Diagnostics() {
-			c.deps.Logger.Warn("coordinator.discovery_diag", slog.String("note", note))
-		}
-		c.buildBundle()
-		c.publishDiscovery(ctx)
-	}
-
 	g, runCtx := errgroup.WithContext(ctx)
-	c.spawnPolls(runCtx, g)
-	g.Go(func() error { return c.writeWorker(runCtx) })
-	g.Go(func() error { return c.modbusWatchdog(runCtx) })
-	if evccActive {
-		g.Go(func() error { return c.evccLoop(runCtx) })
-	}
 	if c.deps.HASS != nil {
-		g.Go(func() error { return c.discoveryRepublisher(runCtx) })
+		g.Go(func() error {
+			c.waitForBroker(runCtx)
+			_ = c.subscribeBirth(runCtx)
+			return nil
+		})
 	}
-
+	g.Go(func() error {
+		c.waitForBroker(runCtx)
+		_ = c.subscribeCommands(runCtx)
+		return nil
+	})
+	g.Go(func() error { return c.serve(runCtx, g) })
 	err := g.Wait()
 
 	// Stop the command plane before the availability marker goes to
 	// "offline": a command accepted after this daemon has announced itself
 	// gone would be executed by nobody and acknowledged by nothing.
 	stopCtx, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+	defer stopCancel()
 	c.stopCommands(stopCtx)
-	stopCancel()
+	c.waitReports(stopCtx)
 
 	// Context cancellation is the expected exit, not a failure.
 	if err != nil && ctx.Err() == nil {
@@ -535,46 +536,116 @@ func (c *Coordinator) Run(ctx context.Context) error {
 	return nil
 }
 
-// installInboundHandler wires this daemon's inbound subscriptions: Home
-// Assistant's own birth topic, and — through [publisher.CommandRouter] —
-// every writable entity's `set` topic and the maintenance commands.
-//
-// Narrow filters rather than one fat '#' wildcard, so an unrelated topic
-// on the broker cannot drive the daemon:
-//
-//	homeassistant/status     → HA online/offline birth (Runtime.BirthTopic)
-//	<name>/set/+/+/+         → the command plane
-//	<name>/maintenance/set/# → the mqtt-smarthome maintenance commands
-//
-// The commands go through go-hamqtt's router: the route's '+' levels
-// arrive already split ([publisher.Command.Wildcards]), handlers run on a
-// router worker rather than the transport's read loop, retained commands
-// are dropped by policy, and the subscription carries MQTT 5.0's No Local
-// so this process cannot echo its own publishes back into its own handler.
-//
-// A failing subscribe is retried with the same bounded backoff the Modbus
-// connect uses instead of killing the daemon: a broker that is still
-// booting alongside us looks exactly like a broker that will never accept
-// the filter, and losing the command path for the process lifetime is the
-// worse outcome. Only the half that failed is retried.
-func (c *Coordinator) installInboundHandler(ctx context.Context) error {
-	if err := c.retryWithBackoff(ctx, "coordinator.subscribe_retry",
+// serve brings the inverter up and then starts the loops in g.
+func (c *Coordinator) serve(ctx context.Context, g *errgroup.Group) error {
+	if err := c.connectModbus(ctx); err != nil {
+		return err
+	}
+	if err := c.waitForStatic(ctx); err != nil {
+		return err
+	}
+	// The self-echo guard, now that every state topic's serial is known.
+	if err := c.checkCommandDisjoint(); err != nil {
+		return err
+	}
+	c.noteConfirmed(ctx)
+	c.clearSwitchedOff(ctx)
+	c.retireFormer(ctx)
+	evccActive := c.startEVCC(ctx)
+
+	c.spawnPolls(ctx, g)
+	g.Go(func() error { return c.writeWorker(ctx) })
+	g.Go(func() error { return c.modbusWatchdog(ctx) })
+	if evccActive {
+		g.Go(func() error { return c.evccLoop(ctx) })
+	}
+	if c.deps.HASS != nil {
+		g.Go(func() error { return c.discoveryLoop(ctx) })
+	}
+	c.replayEarlyEVCC(ctx)
+	return nil
+}
+
+// waitForBroker waits for the first connection, so that the subscriptions
+// follow it at once instead of after a grown pause.
+func (c *Coordinator) waitForBroker(ctx context.Context) {
+	if c.deps.BrokerUp == nil {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-c.deps.BrokerUp:
+	}
+}
+
+// waitReports waits for the reports being finished, until ctx ends.
+func (c *Coordinator) waitReports(ctx context.Context) {
+	done := make(chan struct{})
+	go func() {
+		c.reporting.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-ctx.Done():
+	}
+}
+
+// clearSwitchedOff clears the retained topics of the evcc profile while it is
+// off: evcc would go on reading its last values as live.
+func (c *Coordinator) clearSwitchedOff(ctx context.Context) {
+	tp, ok := c.loadTopicParts()
+	if !ok || c.deps.Cfg.EVCCEnable {
+		return
+	}
+	// What does not get through is made up by the next Republish.
+	if err := c.deps.StatePlane.Evict(ctx, evccTopics(tp)...); err != nil {
+		c.deps.Logger.Warn("coordinator.evict_failed", slog.String("err", err.Error()))
+	}
+}
+
+// subscribeBirth subscribes Home Assistant's birth topic (Runtime.BirthTopic).
+// Like subscribeCommands it is retried until ctx ends: a broker that is still
+// booting looks exactly like one that will never accept the filter, and what
+// it costs is only what the subscription is for.
+func (c *Coordinator) subscribeBirth(ctx context.Context) error {
+	return c.retryWithBackoff(ctx, "coordinator.subscribe_retry",
 		func(ctx context.Context) error {
 			_, err := c.deps.MQTT.Subscribe(ctx, c.hassStatusTopic, mqtt.QoS1, c.onMessage)
 			return err
 		},
-		slog.String("filter", c.hassStatusTopic)); err != nil {
-		return fmt.Errorf("coordinator: subscribe %s: %w", c.hassStatusTopic, err)
-	}
+		slog.String("filter", c.hassStatusTopic))
+}
 
+// subscribeCommands subscribes what routeCommands routed.
+func (c *Coordinator) subscribeCommands(ctx context.Context) error {
+	return c.retryWithBackoff(ctx, "coordinator.subscribe_retry", c.commands.Start,
+		slog.String("filter", hass.CommandFilter(c.deps.Cfg.MQTTTopic)))
+}
+
+// routeCommands routes every writable entity's `set` topic and the
+// maintenance commands through [publisher.CommandRouter].
+//
+// Narrow filters rather than one fat '#' wildcard, so an unrelated topic
+// on the broker cannot drive the daemon:
+//
+//	<name>/set/+/+/+         → the command plane
+//	<name>/maintenance/set/# → the mqtt-smarthome maintenance commands
+//
+// The route's '+' levels arrive already split
+// ([publisher.Command.Wildcards]), handlers run on a router worker rather than
+// the transport's read loop, retained commands are dropped by policy, and the
+// subscription carries MQTT 5.0's No Local so this process cannot echo its own
+// publishes back into its own handler.
+//
+// A rejected route is a programming error (a malformed filter, a duplicate, or
+// an overlap with another route), not a broker condition.
+func (c *Coordinator) routeCommands() error {
 	filter := hass.CommandFilter(c.deps.Cfg.MQTTTopic)
 	// HandleSet rather than Handle: the payload arrives normalised per
 	// mqtt-smarthome §5.3 — `{"val": x}` as x, an empty payload dropped,
 	// malformed JSON logged at warn with topic and payload.
 	if err := c.commands.HandleSet(filter, c.onSet); err != nil {
-		// A rejected route is a programming error (a malformed filter, a
-		// duplicate, or an overlap with another route), not a broker
-		// condition, so it is not retried.
 		return fmt.Errorf("coordinator: route %s: %w", filter, err)
 	}
 	// The evcc profile's commands, one level deeper than the register
@@ -593,11 +664,6 @@ func (c *Coordinator) installInboundHandler(ctx context.Context) error {
 			return fmt.Errorf("coordinator: route maintenance: %w", err)
 		}
 	}
-	if err := c.retryWithBackoff(ctx, "coordinator.subscribe_retry",
-		c.commands.Start,
-		slog.String("filter", filter)); err != nil {
-		return fmt.Errorf("coordinator: subscribe %s: %w", filter, err)
-	}
 	return nil
 }
 
@@ -614,7 +680,8 @@ func (c *Coordinator) installInboundHandler(ctx context.Context) error {
 func (c *Coordinator) checkCommandDisjoint() error {
 	root := c.deps.Cfg.MQTTTopic
 	layout := hass.NewLayout(root)
-	serial := c.serialNo
+	tp, _ := c.loadTopicParts()
+	serial := tp.serial
 	topics := []string{
 		hass.ConnectedTopic(root),
 		hass.OnlineTopic(root, serial),
@@ -629,7 +696,9 @@ func (c *Coordinator) checkCommandDisjoint() error {
 	for _, v := range c.deps.Virtual {
 		topics = append(topics, hass.StateTopic(c.deps.Cfg.MQTTTopic, serial, v.Group, v.Key))
 	}
-	topics = append(topics, c.evccStatusTopics(topicParts{root: root, serial: serial})...)
+	if c.deps.Cfg.EVCCEnable {
+		topics = append(topics, evccTopics(tp)...)
+	}
 	if err := c.commands.CheckDisjoint(topics...); err != nil {
 		return fmt.Errorf("coordinator: command routes are not disjoint from what this daemon publishes: %w", err)
 	}
@@ -676,30 +745,17 @@ func (c *Coordinator) retryWithBackoff(ctx context.Context, event string, fn fun
 	}
 }
 
-// onMessage handles one delivery on the Home Assistant birth topic.
-//
-// It no longer routes commands: those arrive through
-// [publisher.CommandRouter] at [Coordinator.onSet]. What is left is
-// the birth edge, which this daemon deliberately keeps rather than moving
-// onto publisher.Runtime.WatchBirth — see
-// [Coordinator.discoveryRepublisher].
-//
-// Errors are logged and swallowed: the message loop must not exit because
-// a single bad payload arrived.
+// onMessage handles one delivery on the Home Assistant birth topic: the
+// document is sent again, in case the broker no longer holds the retained copy
+// because somebody cleared it. (A broker that restarted without its store drops
+// the link, and the reconnect sends the document.)
 func (c *Coordinator) onMessage(msg *mqtt.Message) {
-	if msg.Topic != c.hassStatusTopic {
-		return
-	}
-	if string(msg.Payload) != "online" {
+	if msg.Topic != c.hassStatusTopic || string(msg.Payload) != publisher.BirthPayload {
 		return
 	}
 	c.deps.Logger.Info("coordinator.hass_birth_seen")
-	// Bump the generation first: a publishDiscovery already in flight
-	// compares it against the value it sampled and refuses to mark
-	// discovery as sent, so this birth cannot be lost in the gap between
-	// our Store(false) and its Store(true).
-	c.discoveryGen.Add(1)
-	c.discoverySent.Store(false) // trigger republish next chance
+	c.birthSeen.Store(true)
+	c.wakeDiscovery()
 }
 
 // onSet handles one routed `set` publish.
@@ -725,7 +781,9 @@ func (c *Coordinator) onMessage(msg *mqtt.Message) {
 func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publisher.SetValue) {
 	tp, ok := c.loadTopicParts()
 	if !ok {
-		return // not initialised yet — drop silently
+		// `connected` is not 2 yet, so nobody should count on it.
+		c.refuseSet(cmd, errNotReadYet)
+		return
 	}
 	if len(cmd.Wildcards) != 3 {
 		return
@@ -736,11 +794,7 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 	}
 	value, err := c.setValue(mqttKey, v)
 	if err != nil {
-		c.deps.Logger.Warn(diag.EventSetRejected,
-			slog.String("topic", cmd.Topic),
-			slog.String("payload", string(cmd.Payload)),
-			slog.String("err", err.Error()))
-		c.reportRefusal(cmd.Topic, string(cmd.Payload), diag.EventSetRejected, err.Error())
+		c.refuseSet(cmd, err)
 		return
 	}
 	// Errors are already logged by enqueueWrite; the MQTT path has no
@@ -752,6 +806,19 @@ func (c *Coordinator) onSet(_ context.Context, cmd publisher.Command, v publishe
 		payload: string(cmd.Payload),
 	})
 }
+
+// refuseSet logs and reports a command that goes no further.
+func (c *Coordinator) refuseSet(cmd publisher.Command, err error) {
+	c.deps.Logger.Warn(diag.EventSetRejected,
+		slog.String("topic", cmd.Topic),
+		slog.String("payload", string(cmd.Payload)),
+		slog.String("err", err.Error()))
+	c.reportRefusal(cmd.Topic, string(cmd.Payload), diag.EventSetRejected, err.Error())
+}
+
+// errNotReadYet refuses a command that arrives before the inverter has named
+// its serial number: the topic cannot be checked against it.
+var errNotReadYet = errors.New("coordinator: the inverter has not been read yet")
 
 // errStructuredSet refuses a `set` payload that is a JSON object without
 // `val`, or an array: no item of this bridge takes structured parameters.
@@ -824,6 +891,7 @@ func orDefault(s, fallback string) string {
 func (c *Coordinator) enqueueWrite(req writeReq) error {
 	const maxAttempts = 8
 	log := c.deps.Logger
+	req.at = c.deps.Now()
 	for range maxAttempts {
 		select {
 		case c.writeQueue <- req:
@@ -843,18 +911,6 @@ func (c *Coordinator) enqueueWrite(req writeReq) error {
 	log.Warn(diag.EventWriteQueueFull, slog.String("mqtt_key", req.mqttKey))
 	c.reportRefusal(req.topic, req.payload, diag.EventWriteQueueFull, "queue full")
 	return ErrWriteQueueFull
-}
-
-// waitForHASSBirth sleeps the configured gracetime so HA — if it's coming
-// up alongside the daemon — is ready before we publish discovery. A birth
-// message that arrives meanwhile does not shorten it.
-func (c *Coordinator) waitForHASSBirth(ctx context.Context) {
-	c.deps.Logger.Info("coordinator.hass_birth_wait",
-		slog.Duration("for", c.deps.Cfg.HASSBirthGracetimeDuration()))
-	select {
-	case <-ctx.Done():
-	case <-time.After(c.deps.Cfg.HASSBirthGracetimeDuration()):
-	}
 }
 
 // connectModbus retries the initial Modbus connect with bounded
@@ -917,45 +973,19 @@ func (c *Coordinator) waitForStatic(ctx context.Context) error {
 // tests can shorten it.
 var staticRetry = 10 * time.Second
 
-// tryInitFromStatic does one STATIC read and pulls the serial number,
-// firmware version and equipment info out. Returns an error when any
-// of those values are missing — caller retries.
+// tryInitFromStatic does one STATIC read and takes the inverter's identity
+// from it. Without a usable serial number it is an error and the caller
+// retries; firmware and equipment may come later (followIdentity).
 func (c *Coordinator) tryInitFromStatic(ctx context.Context) error {
-	data, err := c.deps.Reader.ReadGroup(ctx, registers.GroupStatic)
+	id, err := c.readIdentity(ctx)
 	if err != nil {
 		return err
 	}
-	// Apply the same value processing so firmware/equipment land in
-	// the same shape downstream consumers see.
-	processed := processValues(c.deps.Catalog, data, c.deps.Cfg.Language)
-	serial, _ := processed["serial_no"].(string)
-	firmware, _ := processed["firmware_version"].(string)
-	equip, _ := processed["equipment_info"].(string)
-	if serial == "" {
-		return fmt.Errorf("coordinator: STATIC read missing serial_no: %w", diag.ErrIdentity)
-	}
-	// The serial becomes a level of every MQTT topic; a corrupt read
-	// (or a wrong device answering on the M-TEC register map) with a
-	// '/', wildcard or control character in it would poison the topic
-	// tree for the process lifetime. Reject it so the caller retries.
-	if !isTopicSafe(serial) {
-		return fmt.Errorf("coordinator: STATIC serial_no %q is not usable as an MQTT topic level: %w", serial, diag.ErrIdentity)
-	}
-	c.serialNo = serial
-	c.firmware = firmware
-	c.equipmentInfo = equip
-	c.noteIdentity(serial, firmware, equip)
-	c.loadEVCC(serial)
-	topicBase := c.deps.Cfg.MQTTTopic + "/" + serial
-	c.topicBase.Store(topicParts{root: c.deps.Cfg.MQTTTopic, serial: serial})
-	if c.deps.Store != nil {
-		c.deps.Store.SetStatic(serial, firmware, equip, c.deps.Now())
-	}
-	c.deps.Logger.Info("coordinator.static_initialised",
-		slog.String("serial", serial),
-		slog.String("firmware", firmware),
-		slog.String("equipment", equip),
-		slog.String("topic_base", topicBase))
+	c.loadMemory(id.serial)
+	c.loadEVCC(id.serial)
+	// From here on commands are accepted.
+	c.topicBase.Store(topicParts{root: c.deps.Cfg.MQTTTopic, serial: id.serial})
+	c.setIdentity(id)
 	return nil
 }
 
@@ -990,7 +1020,8 @@ func (c *Coordinator) loadTopicParts() (topicParts, bool) {
 // buildBundle renders the one retained device document this daemon
 // publishes, and refuses to publish anything at all if it does not hold up.
 //
-// It runs once, after [hass.Discovery.Initialize], because the node id and
+// It runs after [hass.Discovery.Initialize], whenever the identity changed,
+// because the node id and
 // the device block are both keyed on the serial the STATIC read supplies.
 // discovery.Contain is asked here: a document-level error, or a document
 // with no component left, withholds the document (Home Assistant would
@@ -998,10 +1029,11 @@ func (c *Coordinator) loadTopicParts() (topicParts, bool) {
 // as it does in Home Assistant itself.
 //
 // The failure is deterministic (the catalogue does not change at run
-// time), so discoverySent is left true and discoveryRepublisher does not
+// time), so discoverySent is left true and discoveryLoop does not
 // spin on it.
 func (c *Coordinator) buildBundle() {
 	log := c.deps.Logger
+	c.haBundle = nil
 	bundle, err := hass.RenderBundle(c.deps.HASS, hass.BundleOrigin(version.Version))
 	if err != nil {
 		log.Error("coordinator.discovery_bundle_render", slog.String("err", err.Error()))
@@ -1033,11 +1065,9 @@ func (c *Coordinator) buildBundle() {
 // publishDiscovery writes the retained device document — ONE message
 // carrying every entity.
 //
-// The runtime dedups: on a birth-triggered republish of an unchanged
-// document it writes nothing. A birth that arrives while the publish is in
-// flight is not lost: the generation sampled before the publish must be
-// unchanged afterwards, or discoverySent stays false and the republisher
-// runs again.
+// A connection that is replaced while the publish is in flight is not lost: the
+// generation sampled before the publish must be unchanged afterwards, or
+// discoverySent stays false and the discovery loop runs again.
 func (c *Coordinator) publishDiscovery(ctx context.Context) {
 	if c.deps.HASS == nil || c.haBundle == nil {
 		return
@@ -1055,13 +1085,13 @@ func (c *Coordinator) publishDiscovery(ctx context.Context) {
 		c.discoverySent.Store(false)
 		return
 	}
+	c.discoverySent.Store(true)
 	if c.discoveryGen.Load() != gen {
-		// A birth raced the publish; the republisher sends it again.
-		log.Warn("coordinator.discovery_incomplete", slog.Bool("birth_raced", true))
+		// Compared after the store: a reconnect between the two would have its
+		// own false overwritten.
 		c.discoverySent.Store(false)
 		return
 	}
-	c.discoverySent.Store(true)
 	// written=false is the dedup gate at work: an unchanged document costs
 	// nothing on the wire.
 	log.Info("coordinator.discovery_sent",
@@ -1120,72 +1150,156 @@ func (c *Coordinator) bundleFitsBroker() bool {
 	return false
 }
 
-// discoveryRepublisher re-sends the device document while discoverySent
-// is false: after a Home Assistant birth (onMessage clears it), so entities
-// reappear even when the broker lost its retained configs, and after a
-// failed publish (an open circuit breaker at startup). publishDiscovery is
-// idempotent, so an extra pass is harmless.
+// discoveryTick is how often an unsent document is tried again.
+const discoveryTick = 5 * time.Second
+
+// discoveryLoop waits HASS_BIRTH_GRACETIME, so that a Home Assistant starting
+// alongside sees the document, and then keeps the document on the broker: again
+// after a birth, a reconnect, a failed publish, and when the inverter's
+// identity has changed (a firmware update).
 //
 // Not publisher.Runtime.WatchBirth: that subscribes at the runtime's QoS
-// (0) where this daemon subscribes the birth topic at QoS 1, it has no
-// generation counter to keep a mid-publish birth, and it does not retry a
-// failed publish.
-func (c *Coordinator) discoveryRepublisher(ctx context.Context) error {
-	const tick = 5 * time.Second
+// (0) where this daemon subscribes the birth topic at QoS 1.
+func (c *Coordinator) discoveryLoop(ctx context.Context) error {
+	log := c.deps.Logger
+	grace := c.deps.Cfg.HASSBirthGracetimeDuration()
+	log.Info("coordinator.hass_birth_wait", slog.Duration("for", grace))
+	select {
+	case <-ctx.Done():
+		return nil
+	case <-time.After(grace):
+	}
+	var built *identity
 	for {
+		if id := c.ident.Load(); id != built {
+			c.deps.HASS.Initialize(id.serial, id.firmware, id.equipment)
+			if built == nil {
+				// A register asking for a platform the builder cannot emit
+				// would otherwise be polled and published with no entity ever
+				// appearing and nothing in the log to say why.
+				for _, note := range c.deps.HASS.Diagnostics() {
+					log.Warn("coordinator.discovery_diag", slog.String("note", note))
+				}
+			}
+			built = id
+			c.discoverySent.Store(false)
+			c.buildBundle()
+		}
+		if c.birthSeen.Swap(false) {
+			// Republish sends what PublishBundle would leave out as
+			// unchanged on this connection.
+			if n, err := c.ha().Republish(ctx); err != nil {
+				log.Warn("coordinator.discovery_republish", slog.Int("sent", n), slog.String("err", err.Error()))
+			}
+		}
+		if !c.discoverySent.Load() {
+			c.publishDiscovery(ctx)
+		}
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(tick):
+		case <-c.discWake:
+		case <-time.After(discoveryTick):
 		}
-		if c.discoverySent.Load() {
-			continue
-		}
-		c.deps.Logger.Info("coordinator.discovery_republish")
-		c.publishDiscovery(ctx)
 	}
 }
 
+// wakeDiscovery signals the discovery loop; it never blocks.
+func (c *Coordinator) wakeDiscovery() { wake(c.discWake) }
+
+func wake(ch chan struct{}) {
+	select {
+	case ch <- struct{}{}:
+	default:
+	}
+}
+
+// watchdogTick is the Modbus watchdog period. A var so tests can shorten it.
+var watchdogTick = 5 * time.Second
+
 // modbusWatchdog re-runs Connect when the transport reports a closed
 // socket. The transport itself "poisons" the connection on any I/O
-// error so a closed conn is the canonical "needs reconnect" signal.
+// error so a closed conn is the canonical "needs reconnect" signal. Every new
+// connection is confirmed before it is used. It returns only when ctx ends, or
+// when another inverter answers.
 func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
-	const tick = 5 * time.Second
+	log := c.deps.Logger
+	// One line for an outage, not two every few seconds.
+	quiet := false
+	failed := func(event string, err error) {
+		level := slog.LevelWarn
+		if quiet {
+			level = slog.LevelDebug
+		}
+		quiet = true
+		log.Log(ctx, level, event, slog.String("err", err.Error()))
+	}
+	replaced := func(err error) error {
+		log.Error("coordinator.inverter_replaced", slog.String("err", err.Error()))
+		c.confirmed.Store(false)
+		c.updateUpstream(ctx)
+		return err
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(tick):
+		case err := <-c.replaced:
+			return replaced(err)
+		case <-c.linkWake:
+		case <-time.After(watchdogTick):
 		}
-		if c.deps.Modbus.IsConnected() {
+		if !c.deps.Modbus.IsConnected() {
+			c.answering.Store(false)
+			c.confirmed.Store(false)
+			c.linkGen.Add(1)
+			c.updateUpstream(ctx)
+			start := c.deps.Now()
+			err := c.deps.Modbus.Connect(ctx)
+			if err != nil && endedByCaller(ctx, err) {
+				return nil
+			}
+			c.linkStep(ctx, diag.StepReconnect, start, err)
+			if err != nil {
+				failed("coordinator.modbus_reconnect_failed", err)
+				continue
+			}
+		}
+		if c.confirmed.Load() {
 			continue
 		}
-		c.updateUpstream(ctx)
-		c.deps.Logger.Warn("coordinator.modbus_reconnect")
-		start := c.deps.Now()
-		err := c.deps.Modbus.Connect(ctx)
-		if err != nil && endedByCaller(ctx, err) {
+		switch err := c.confirmInverter(ctx); {
+		case errors.Is(err, ErrInverterReplaced):
+			return replaced(err)
+		case err != nil && endedByCaller(ctx, err):
 			return nil
-		}
-		c.linkStep(ctx, diag.StepReconnect, start, err)
-		if err != nil {
-			c.deps.Logger.Warn("coordinator.modbus_reconnect_failed",
-				slog.String("err", err.Error()))
-		} else {
+		case err != nil:
+			failed("coordinator.inverter_silent", err)
+		default:
+			quiet = false
+			log.Info("coordinator.modbus_reconnected")
+			c.noteConfirmed(ctx)
 			c.evccReconnected()
+			c.armRelinked()
 		}
-		c.updateUpstream(ctx)
 	}
 }
 
 // writeRetries / writeRetryDelay bound the writeWorker's retry of a
-// transient failure. Three attempts a second apart comfortably span the
-// watchdog's reconnect window without holding the queue hostage. Vars,
-// not consts, so tests can shorten the delay.
+// transient failure. A lost answer closes the connection, so a retry first
+// waits for the next one, at most writeLinkWait for the whole command, so that
+// an inverter that is away does not hold the queue hostage. Vars, not consts,
+// so tests can shorten them.
 var (
 	writeRetries    = 3
 	writeRetryDelay = time.Second
+	writeLinkWait   = 10 * time.Second
 )
+
+// commandMaxAge is how long a command may wait behind others. Carried out
+// later, it would meet a situation it was not meant for. The battery mode is
+// exempt: the worker applies the mode last wanted, whenever it was queued.
+const commandMaxAge = 2 * time.Minute
 
 // writeWorker drains the queue of inbound commands (HA /set publishes
 // and web UI writes), calling WriteRegisterByMQTT for each. We process
@@ -1201,7 +1315,7 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case req := <-c.writeQueue:
-			err := c.dispatchWriteRetrying(ctx, req)
+			err := c.carryOut(ctx, req)
 			replyTo(req, err)
 			if err != nil {
 				attrs := []any{
@@ -1227,6 +1341,20 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 	}
 }
 
+// carryOut performs one queued write, unless it waited too long or nobody
+// waits for it any more.
+func (c *Coordinator) carryOut(ctx context.Context, req writeReq) error {
+	select {
+	case <-req.gone:
+		return errWriteAbandoned
+	default:
+	}
+	if req.mqttKey != batteryModeWriteKey && c.deps.Now().Sub(req.at) > commandMaxAge {
+		return ErrWriteTooOld
+	}
+	return c.dispatchWriteRetrying(ctx, req)
+}
+
 // dispatchWriteRetrying performs one queued write, retrying a transient
 // transport failure a few times. A command that lands in the watchdog's
 // reconnect window (or any other momentarily poisoned connection) used
@@ -1236,8 +1364,13 @@ func (c *Coordinator) writeWorker(ctx context.Context) error {
 func (c *Coordinator) dispatchWriteRetrying(ctx context.Context, req writeReq) error {
 	log := c.deps.Logger
 	var err error
+	wait := writeLinkWait
 	for attempt := 1; attempt <= writeRetries; attempt++ {
-		err = c.dispatchWrite(ctx, req.mqttKey, req.value)
+		if c.linkReady() {
+			err = c.dispatchWrite(ctx, req.mqttKey, req.value)
+		} else {
+			err = modbus.ErrNotConnected
+		}
 		if err == nil || !isTransientWriteErr(err) {
 			return err
 		}
@@ -1254,8 +1387,30 @@ func (c *Coordinator) dispatchWriteRetrying(ctx context.Context, req writeReq) e
 			return ctx.Err()
 		case <-time.After(writeRetryDelay):
 		}
+		if !c.waitForLink(ctx, &wait) {
+			return err
+		}
 	}
 	return err
+}
+
+// waitForLink waits for a confirmed connection and takes the time from left. It
+// reports whether there is one.
+func (c *Coordinator) waitForLink(ctx context.Context, left *time.Duration) bool {
+	const step = 50 * time.Millisecond
+	for !c.linkReady() {
+		if *left <= 0 || ctx.Err() != nil {
+			return false
+		}
+		wake(c.linkWake)
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(step):
+			*left -= step
+		}
+	}
+	return true
 }
 
 // endedByCaller reports whether err is ctx ending rather than a Modbus
@@ -1288,14 +1443,10 @@ func isTransientWriteErr(err error) bool {
 	return true
 }
 
-// --- string helpers (avoid pulling "strings" for two predicates) ----------
+// --- string helpers (avoid pulling "strings" for one predicate) ----------
 
 func startsWith(s, prefix string) bool {
 	return len(s) >= len(prefix) && s[:len(prefix)] == prefix
-}
-
-func endsWith(s, suffix string) bool {
-	return len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix
 }
 
 // isTopicSafe reports whether s can be embedded as a single MQTT topic
@@ -1386,32 +1537,28 @@ func (c *Coordinator) resetHAPlane() {
 // publish that is already in flight on the connection being replaced from
 // marking the new one done.
 //
-// The inverter's reachability is read from the Modbus link HERE, and the
-// device's `online` item published with it BEFORE the replay. The replay
-// re-sends what the broker last ACCEPTED, and a write refused during the
-// outage was never recorded (publisher.StatePublisher keeps only accepted
-// writes): an inverter that dropped, or came back, while the broker was
-// away was otherwise replayed at its pre-outage reachability, and shown so
-// until the next group read or watchdog tick noticed the difference. Up to
-// 2.0.0 `<name>/connected` was announced from the last OBSERVED level for
-// the same reason. Publishing first also refreshes the cache, so the
-// replay then carries the current value too.
+// The inverter's reachability is read HERE, and the device's `online` item
+// published with it BEFORE the replay, which re-sends what was offered last:
+// an inverter that dropped, or came back, while the broker was away must not
+// be replayed at its reachability from before the outage. Publishing first
+// also refreshes the cache, so the replay then carries the current value too.
 func (c *Coordinator) PublishOnline(ctx context.Context) {
 	c.resetHAPlane()
 	c.discoveryGen.Add(1)
 	c.discoverySent.Store(false)
-	up := c.deps.Modbus.IsConnected()
-	c.upstreamUp.Store(up)
-	c.announceConnected(ctx)
+	c.wakeDiscovery()
+	up := c.inverterUp()
+	c.announceConnected(ctx, up)
 	if c.deps.Instance != nil {
 		if err := c.deps.Instance.AnnounceInfo(ctx); err != nil {
-			c.deps.Logger.Warn("coordinator.info_failed", slog.String("err", err.Error()))
+			c.deps.Logger.Log(ctx, c.publishLevel(), "coordinator.info_failed", slog.String("err", err.Error()))
 		}
 	}
 	c.publishDeviceOnline(ctx, up)
 	if _, err := c.deps.StatePlane.Republish(ctx); err != nil {
-		c.deps.Logger.Warn("coordinator.state_republish_failed", slog.String("err", err.Error()))
+		c.deps.Logger.Log(ctx, c.publishLevel(), "coordinator.state_republish_failed", slog.String("err", err.Error()))
 	}
+	c.retireFormer(ctx)
 }
 
 // announceConnected publishes `<name>/connected` on a fresh runtime. The
@@ -1420,10 +1567,10 @@ func (c *Coordinator) PublishOnline(ctx context.Context) {
 // 1. Either way exactly one message, never a 1 that a 2 then overwrites —
 // which Home Assistant would show as every entity flickering unavailable
 // on each reconnect.
-func (c *Coordinator) announceConnected(ctx context.Context) {
+func (c *Coordinator) announceConnected(ctx context.Context, up bool) {
 	rt := c.ha()
 	var err error
-	if c.upstreamUp.Load() {
+	if up {
 		_, err = rt.SetConnected(ctx, discovery.ConnectedOperational)
 	} else {
 		err = rt.AnnounceOnline(ctx)
@@ -1433,24 +1580,21 @@ func (c *Coordinator) announceConnected(ctx context.Context) {
 	}
 }
 
-// updateUpstream reads the inverter's reachability — the Modbus link, which
-// the transport poisons on any I/O error — and reports it on both topics
-// that carry it: `<name>/connected` (2 reachable, 1 not; spec §3.1) and,
-// once the serial is known, the device's `<name>/status/<serial>/online`.
+// updateUpstream reports the inverter's reachability on both topics that carry
+// it: `<name>/connected` (2 reachable, 1 not; spec §3.1) and, once the serial
+// is known, the device's `<name>/status/<serial>/online`.
 //
-// Called after every group read, by the watchdog around each reconnect, and
-// at boot. Both writes are no-ops when nothing changed — SetConnected
-// publishes transitions only and the status item is deduplicated on its
-// value — so calling it often costs nothing on the wire.
+// Called after every group read and by the watchdog around each reconnect. Both
+// writes are no-ops when nothing changed, so calling it often costs nothing on
+// the wire.
 func (c *Coordinator) updateUpstream(ctx context.Context) {
-	up := c.deps.Modbus.IsConnected()
-	c.upstreamUp.Store(up)
+	up := c.inverterUp()
 	level := discovery.ConnectedBroker
 	if up {
 		level = discovery.ConnectedOperational
 	}
 	if _, err := c.ha().SetConnected(ctx, level); err != nil {
-		c.deps.Logger.Warn("coordinator.connected_failed",
+		c.deps.Logger.Log(ctx, c.publishLevel(), "coordinator.connected_failed",
 			slog.Int("level", level), slog.String("err", err.Error()))
 	}
 	c.publishDeviceOnline(ctx, up)
@@ -1467,7 +1611,7 @@ func (c *Coordinator) publishDeviceOnline(ctx context.Context, up bool) {
 	topic := hass.OnlineTopic(tp.root, tp.serial)
 	if _, err := c.deps.StatePlane.PublishStatus(ctx, topic,
 		publisher.Observation{Value: up, At: c.deps.Now()}); err != nil {
-		c.deps.Logger.Warn("coordinator.publish_failed",
+		c.deps.Logger.Log(ctx, c.publishLevel(), "coordinator.publish_failed",
 			slog.String("topic", topic), slog.String("err", err.Error()))
 	}
 }
@@ -1489,4 +1633,14 @@ func (c *Coordinator) stopCommands(ctx context.Context) {
 	if err := c.commands.Stop(ctx); err != nil {
 		c.deps.Logger.Warn("coordinator.command_stop_failed", slog.String("err", err.Error()))
 	}
+}
+
+// publishLevel is the level a refused publish is logged at. While the broker
+// is away every one is refused; the connection's own log says so once, and a
+// reconnect sends them all.
+func (c *Coordinator) publishLevel() slog.Level {
+	if c.deps.BrokerConnected != nil && !c.deps.BrokerConnected() {
+		return slog.LevelDebug
+	}
+	return slog.LevelWarn
 }

@@ -91,6 +91,8 @@ func New(cfg Config, backend Backend) *bridgeui.Server {
 		Translations:   tr,
 		Reports:        cfg.Reports,
 		Onboarding:     cfg.Onboarding,
+		// A taken port costs the page, not the bridge.
+		RetryBind: true,
 	}, &adapter{b: backend})
 }
 
@@ -170,6 +172,10 @@ func (a *adapter) Health() bridgeui.Health {
 	if h.ModbusConnected {
 		modbusTile.Text, modbusTile.Tone = "val.connected", "ok"
 	}
+	mqttTile := bridgeui.Tile{Label: "health.mqtt", Text: "val.disconnected", Tone: "err", Sub: h.MQTTServer}
+	if h.MQTTConnected {
+		mqttTile.Text, mqttTile.Tone = "val.connected", "ok"
+	}
 	hass := bridgeui.Tile{Label: "health.hass", Text: "val.off"}
 	if h.HASSEnabled {
 		hass.Text, hass.Tone = "val.active", "ok"
@@ -180,7 +186,7 @@ func (a *adapter) Health() bridgeui.Health {
 		StartedAt: h.StartedAt,
 		Tiles: []bridgeui.Tile{
 			modbusTile,
-			{Label: "health.mqtt", Value: firstNonEmpty(h.MQTTServer, "—")},
+			mqttTile,
 			{Label: "health.topic", Value: firstNonEmpty(h.MQTTTopic, "—")},
 			hass,
 			{Label: "health.serial", Value: firstNonEmpty(h.Serial, "—")},
