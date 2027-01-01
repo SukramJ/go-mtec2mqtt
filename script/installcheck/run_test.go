@@ -27,7 +27,8 @@ func TestAddonWebAccess(t *testing.T) {
 bashio::config() { local v="opt_$1"; printf '%s' "${!v-}"; }
 bashio::config.has_value() { local v="opt_$1"; [ -n "${!v-}" ]; }
 bashio::config.true() { local v="opt_$1"; [ "${!v-}" = "true" ]; }
-bashio::services.available() { false; }
+bashio::services.available() { true; }
+bashio::services() { case "$2" in host) printf broker ;; port) printf 1883 ;; esac; }
 bashio::log.info() { :; }
 bashio::log.warning() { :; }
 exec() {
