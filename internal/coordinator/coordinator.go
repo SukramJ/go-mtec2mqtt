@@ -291,6 +291,10 @@ type Coordinator struct {
 	// serial number the topics are keyed on. Nothing is read for publishing
 	// and nothing is written before.
 	confirmed atomic.Bool
+	// linkMu is held for reading from the look at confirmed until the write is
+	// answered. No new connection is made meanwhile: a write that waits behind a
+	// poll would otherwise go to whatever inverter answers there.
+	linkMu sync.RWMutex
 	// linkGen counts the connections, so that what was read on an earlier one
 	// is not taken for the state on this one.
 	linkGen atomic.Uint64
@@ -1251,7 +1255,9 @@ func (c *Coordinator) modbusWatchdog(ctx context.Context) error {
 		}
 		if !c.deps.Modbus.IsConnected() {
 			c.answering.Store(false)
+			c.linkMu.Lock()
 			c.confirmed.Store(false)
+			c.linkMu.Unlock()
 			c.linkGen.Add(1)
 			c.updateUpstream(ctx)
 			start := c.deps.Now()

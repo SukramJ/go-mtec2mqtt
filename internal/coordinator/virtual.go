@@ -32,7 +32,7 @@ func (c *Coordinator) dispatchWrite(ctx context.Context, mqttKey, value string) 
 	if mqttKey == batteryModeWriteKey {
 		return c.applyBatteryMode(ctx)
 	}
-	return c.deps.Reader.WriteRegisterByMQTT(ctx, mqttKey, value)
+	return c.writeConfirmed(func() error { return c.deps.Reader.WriteRegisterByMQTT(ctx, mqttKey, value) })
 }
 
 // handleVirtualWrite translates an on/off command for a synthetic switch
@@ -47,7 +47,7 @@ func (c *Coordinator) handleVirtualWrite(ctx context.Context, v hass.VirtualSwit
 	if on {
 		target = c.activeTargetValue(v)
 	}
-	return c.deps.Reader.WriteRegisterByMQTT(ctx, v.TargetMQTT, target)
+	return c.writeConfirmed(func() error { return c.deps.Reader.WriteRegisterByMQTT(ctx, v.TargetMQTT, target) })
 }
 
 // activeTargetValue is the value written to the target register when the

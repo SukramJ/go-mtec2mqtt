@@ -324,7 +324,8 @@ func virtualWithDir(t *testing.T, dir string) (*Coordinator, *stubReader) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, reader, _, _ := buildDepsWith(t, false, string(catalog), hass.DefaultVirtualSwitches(50, 50))
+	c, reader, _, link := buildDepsWith(t, false, string(catalog), hass.DefaultVirtualSwitches(50, 50))
+	link.confirm(c)
 	c.deps.DataDir = dir
 	return c, reader
 }
@@ -391,6 +392,34 @@ func TestAReplacedInverterIsShownAsAway(t *testing.T) {
 	if n := count(start("NEW", nil), oldOnline); n != 0 {
 		t.Errorf("the former inverter was written again %d times; another bridge may serve it now", n)
 	}
+}
+
+// A write that waits for its turn while the connection is lost must not go out
+// on the next one, where another inverter may answer.
+// Bite: no lock around `confirmed` in the watchdog.
+func TestNoNewConnectionDuringAWrite(t *testing.T) {
+	oldTick := watchdogTick
+	watchdogTick = time.Millisecond
+	t.Cleanup(func() { watchdogTick = oldTick })
+	c, _, _, link := buildDeps(t, false)
+	link.confirm(c)
+	ctx, cancel := context.WithCancel(t.Context())
+	over := make(chan struct{})
+	err := c.writeConfirmed(func() error {
+		link.connected.Store(false)
+		go func() { defer close(over); _ = c.modbusWatchdog(ctx) }()
+		time.Sleep(50 * time.Millisecond)
+		if n := link.connectCalls.Load(); n != 0 {
+			t.Errorf("connected %d times during the write", n)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the new connection", func() bool { return link.connectCalls.Load() > 0 })
+	cancel()
+	<-over
 }
 
 // A record that cannot be read stays for whoever wants to look at it.

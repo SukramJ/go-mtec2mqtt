@@ -447,6 +447,7 @@ func TestEVCCWorksWithoutAWritableDataDir(t *testing.T) {
 // The web path of the command, before the write worker runs.
 func TestEVCCWriteWithoutWorker(t *testing.T) {
 	c, reader, _, _ := buildEVCC(t, 257)
+	c.deps.Modbus.(*stubModbus).confirm(c)
 	ctx := context.Background()
 	if err := c.tryInitFromStatic(ctx); err != nil {
 		t.Fatal(err)

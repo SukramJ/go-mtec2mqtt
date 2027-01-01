@@ -467,7 +467,8 @@ func (c *Coordinator) writeMode(ctx context.Context, code int) error {
 	if code < 0 || code > 0xFFFF {
 		return fmt.Errorf("%w: operation mode %d", modbus.ErrValueParse, code)
 	}
-	return c.deps.Reader.WriteRawByMQTT(ctx, modeKey, uint16(code))
+	raw := uint16(code)
+	return c.writeConfirmed(func() error { return c.deps.Reader.WriteRawByMQTT(ctx, modeKey, raw) })
 }
 
 // readMode reads the inverter operation mode code.

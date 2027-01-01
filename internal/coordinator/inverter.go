@@ -10,6 +10,7 @@ import (
 	"log/slog"
 
 	"github.com/SukramJ/go-mtec2mqtt/internal/diag"
+	"github.com/SukramJ/go-mtec2mqtt/internal/modbus"
 	"github.com/SukramJ/go-mtec2mqtt/internal/registers"
 )
 
@@ -150,6 +151,17 @@ func (c *Coordinator) noteAnswer(group registers.Group, value bool, err error) {
 // inverter the topics are keyed on.
 func (c *Coordinator) linkReady() bool {
 	return c.confirmed.Load() && c.deps.Modbus.IsConnected()
+}
+
+// writeConfirmed runs write, one register write, on a connection to the
+// inverter the topics are keyed on.
+func (c *Coordinator) writeConfirmed(write func() error) error {
+	c.linkMu.RLock()
+	defer c.linkMu.RUnlock()
+	if !c.linkReady() {
+		return modbus.ErrNotConnected
+	}
+	return write()
 }
 
 // inverterUp reports whether the inverter answers and may be commanded.

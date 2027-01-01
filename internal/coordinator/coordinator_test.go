@@ -1104,7 +1104,8 @@ func TestWebWriteIsSerialisedThroughTheQueue(t *testing.T) {
 // when no writeWorker is draining the queue (server up before Run, or
 // Run already returned) instead of blocking until the client gives up.
 func TestWebWriteDispatchesInlineWithoutWorker(t *testing.T) {
-	c, reader, _, _ := buildDeps(t, false)
+	c, reader, _, link := buildDeps(t, false)
+	link.confirm(c)
 	if err := c.Write(context.Background(), "mode", "Eco"); err != nil {
 		t.Fatal(err)
 	}
